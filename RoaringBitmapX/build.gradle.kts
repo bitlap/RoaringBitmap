@@ -1,7 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
-
-val deps: Map<String, String> by extra
+import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 
 plugins {
     id("org.jetbrains.kotlin.jvm") version "2.4.21"
@@ -21,16 +20,32 @@ kotlin {
     }
 }
 
+tasks.named<JavaCompile>("compileTestJava") {
+    sourceCompatibility = "17"
+    targetCompatibility = "17"
+    options.release.set(17)
+}
+
+tasks.named<KotlinJvmCompile>("compileTestKotlin") {
+    compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+}
+
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    val requestedVersion = providers.gradleProperty("testOnJava").map(String::toInt).orElse(17)
+    val currentVersion = JavaVersion.current().majorVersion.toInt()
+    javaLauncher.set(javaToolchains.launcherFor {
+        languageVersion.set(requestedVersion.map { JavaLanguageVersion.of(maxOf(17, currentVersion, it)) })
+    })
 }
 
 dependencies {
     implementation(project(":RoaringBitmap"))
 
-    testImplementation("org.junit.jupiter:junit-jupiter-api:${deps["jupiter"]}")
-    testImplementation("org.junit.jupiter:junit-jupiter-params:${deps["jupiter"]}")
-    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:${deps["jupiter"]}")
-    testImplementation("io.kotest:kotest-runner-junit5:5.7.2")
-    implementation("org.jetbrains.kotlin:kotlin-stdlib:1.9.10")
+    testImplementation(platform("org.junit:junit-bom:6.1.3"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+
+    testImplementation(platform("io.kotest:kotest-bom:6.2.7"))
+    testImplementation("io.kotest:kotest-runner-junit5")
+    testImplementation("io.kotest:kotest-assertions-core")
 }
