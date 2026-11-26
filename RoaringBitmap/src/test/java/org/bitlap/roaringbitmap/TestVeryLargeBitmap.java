@@ -1,9 +1,8 @@
 package org.bitlap.roaringbitmap;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
 
 public class TestVeryLargeBitmap {
   @Test
@@ -13,7 +12,7 @@ public class TestVeryLargeBitmap {
     assertEquals(-2, map.select(-2));
     assertEquals(-1, map.select(-1));
   }
-  
+
   @Test // this should run fine given enough memory
   public void stupidlyLarge() {
     try {
@@ -33,5 +32,4 @@ public class TestVeryLargeBitmap {
       ome.printStackTrace();
     }
   }
-
 }

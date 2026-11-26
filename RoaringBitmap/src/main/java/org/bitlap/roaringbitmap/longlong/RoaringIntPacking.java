@@ -3,21 +3,20 @@
  */
 package org.bitlap.roaringbitmap.longlong;
 
-import java.math.BigInteger;
 import java.util.Comparator;
 
 /**
  * Used to hold the logic packing 2 integers in a long, and separating a long in two integers. It is
  * useful in {@link Roaring64NavigableMap} as the implementation split the input long in two
  * integers, one used as key of a NavigableMap while the other is added in a Bitmap
- * 
+ *
  * @author Benoit Lacelle
  *
  */
 class RoaringIntPacking {
 
   /**
-   * 
+   *
    * @param id any long, positive or negative
    * @return an int holding the 32 highest order bits of information of the input long
    */
@@ -26,7 +25,7 @@ class RoaringIntPacking {
   }
 
   /**
-   * 
+   *
    * @param id any long, positive or negative
    * @return an int holding the 32 lowest order bits of information of the input long
    */
@@ -35,7 +34,7 @@ class RoaringIntPacking {
   }
 
   /**
-   * 
+   *
    * @param high an integer representing the highest order bits of the output long
    * @param low an integer representing the lowest order bits of the output long
    * @return a long packing together the integers as computed by
@@ -46,9 +45,8 @@ class RoaringIntPacking {
     return (((long) high) << 32) | (low & 0xffffffffL);
   }
 
-
   /**
-   * 
+   *
    * @param signedLongs true if long put in a {@link Roaring64NavigableMap} should be considered as
    *        signed long.
    * @return the int representing the highest value which can be set as high value in a
@@ -66,42 +64,27 @@ class RoaringIntPacking {
    * @return A comparator for unsigned longs: a negative long is a long greater than Long.MAX_VALUE
    */
   public static Comparator<Integer> unsignedComparator() {
-    return new Comparator<Integer>() {
-
-      @Override
-      public int compare(Integer o1, Integer o2) {
-        return compareUnsigned(o1, o2);
-      }
-    };
+    return Integer::compareUnsigned;
   }
 
   /**
-   * Compares two {@code int} values numerically treating the values as unsigned.
+   * Equivalent to {@link Integer#compareUnsigned(int, int)}.
    *
    * @param x the first {@code int} to compare
    * @param y the second {@code int} to compare
-   * @return the value {@code 0} if {@code x == y}; a value less than {@code 0} if {@code x < y} as
-   *         unsigned values; and a value greater than {@code 0} if {@code x > y} as unsigned values
-   * @since 1.8
+   * @return the result of comparing {@code x} and {@code y} as unsigned values
    */
-  // Duplicated from jdk8 Integer.compareUnsigned
   public static int compareUnsigned(int x, int y) {
-    return Integer.compare(x + Integer.MIN_VALUE, y + Integer.MIN_VALUE);
+    return Integer.compareUnsigned(x, y);
   }
 
-  /** the constant 2^64 */
-  private static final BigInteger TWO_64 = BigInteger.ONE.shiftLeft(64);
-
   /**
-   * JDK8 Long.toUnsignedString was too complex to backport. Go for a slow version relying on
-   * BigInteger
+   * Equivalent to {@link Long#toUnsignedString(long)}.
+   *
+   * @param l the value to convert, interpreted as unsigned
+   * @return the unsigned decimal representation of {@code l}
    */
-  // https://stackoverflow.com/questions/7031198/java-signed-long-to-unsigned-long-string
   static String toUnsignedString(long l) {
-    BigInteger b = BigInteger.valueOf(l);
-    if (b.signum() < 0) {
-      b = b.add(TWO_64);
-    }
-    return b.toString();
+    return Long.toUnsignedString(l);
   }
 }

@@ -4,29 +4,35 @@
 
 package org.bitlap.roaringbitmap.buffer;
 
+import static java.nio.ByteOrder.LITTLE_ENDIAN;
 
 import org.bitlap.roaringbitmap.AppendableStorage;
 import org.bitlap.roaringbitmap.InvalidRoaringFormat;
 import org.bitlap.roaringbitmap.Util;
 
-import java.io.*;
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.Externalizable;
+import java.io.IOException;
+import java.io.ObjectInput;
+import java.io.ObjectOutput;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.LongBuffer;
 import java.util.Arrays;
 import java.util.NoSuchElementException;
 
-import static java.nio.ByteOrder.LITTLE_ENDIAN;
-
-
 /**
  * Specialized array to store the containers used by a RoaringBitmap. This class is similar to
- * org.roaringbitmap.RoaringArray but meant to be used with memory mapping. This is not meant to be
+ * org.bitlap.roaringbitmap.RoaringArray but meant to be used with memory mapping. This is not meant to be
  * used by end users.
  *
  * Objects of this class reside in RAM.
  */
-public final class MutableRoaringArray implements Cloneable, Externalizable, PointableRoaringArray,
+public final class MutableRoaringArray
+    implements Cloneable,
+        Externalizable,
+        PointableRoaringArray,
         AppendableStorage<MappeableContainer> {
 
   protected static final int INITIAL_CAPACITY = 4;
@@ -37,7 +43,6 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
   protected static final int NO_OFFSET_THRESHOLD = 4;
 
   private static final long serialVersionUID = 5L; // TODO: OFK was 4L, not sure
-
 
   char[] keys = null;
   MappeableContainer[] values = null;
@@ -58,7 +63,6 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
     this.size = size;
   }
 
-
   @Override
   public int advanceUntil(char x, int pos) {
     int lower = pos + 1;
@@ -71,8 +75,7 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
     int spansize = 1; // could set larger
     // bootstrap an upper limit
 
-    while (lower + spansize < size
-        && (keys[lower + spansize]) < (x)) {
+    while (lower + spansize < size && (keys[lower + spansize]) < (x)) {
       spansize *= 2; // hoping for compiler will reduce to shift
     }
     int upper = (lower + spansize < size) ? lower + spansize : size - 1;
@@ -83,8 +86,8 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
       return upper;
     }
 
-    if ((keys[upper]) < (x)) {// means array has no
-                                                                              // item key >= x
+    if ((keys[upper]) < (x)) { // means array has no
+      // item key >= x
       return size;
     }
 
@@ -109,8 +112,7 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
   @Override
   public void append(char key, MappeableContainer value) {
     if (size > 0 && key < keys[size - 1]) {
-      throw new IllegalArgumentException("append only: " + (key)
-              + " < " + (keys[size - 1]));
+      throw new IllegalArgumentException("append only: " + (key) + " < " + (keys[size - 1]));
     }
     extendArray(1);
     this.keys[this.size] = key;
@@ -119,8 +121,7 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
   }
 
   void append(MutableRoaringArray appendage) {
-    assert size == 0 || appendage.size == 0
-            || keys[size - 1] < appendage.keys[0];
+    assert size == 0 || appendage.size == 0 || keys[size - 1] < appendage.keys[0];
     if (appendage.size != 0 && size != 0) {
       keys = Arrays.copyOf(keys, size + appendage.size);
       values = Arrays.copyOf(values, size + appendage.size);
@@ -132,6 +133,23 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
       values = Arrays.copyOf(appendage.values, appendage.values.length);
       size = appendage.size;
     }
+  }
+
+  @Override
+  public Boolean validate() {
+    for (int k = 0; k < size; ++k) {
+      if (k > 0 && getKeyAtIndex(k - 1) >= getKeyAtIndex(k)) {
+        return false;
+      }
+      MappeableContainer container = getContainerAtIndex(k);
+      if (container == null) {
+        return false;
+      }
+      if (!container.validate()) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -201,13 +219,48 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
     this.size++;
   }
 
+  /**
+   * Append a container with copy-on-write semantics.
+   * The container will only be copied when it needs to be modified.
+   *
+   * @param key the key
+   * @param value the container
+   */
+  protected void appendCopyOnWrite(char key, MappeableContainer value) {
+    extendArray(1);
+    this.keys[this.size] = key;
+    // Store the original container directly - we'll handle copy-on-write at the bitmap level
+    this.values[this.size] = value;
+    this.size++;
+  }
+
+  /**
+   * Append containers with copy-on-write semantics from a range of another array.
+   * The containers will only be copied when they need to be modified.
+   *
+   * @param highLowContainer the source array
+   * @param startingIndex the starting index (inclusive)
+   * @param end the ending index (exclusive)
+   */
+  protected void appendCopyOnWrite(
+      PointableRoaringArray highLowContainer, int startingIndex, int end) {
+    extendArray(end - startingIndex);
+    for (int i = startingIndex; i < end; ++i) {
+      this.keys[this.size] = highLowContainer.getKeyAtIndex(i);
+      // Store the original container directly - we'll handle copy-on-write at the bitmap level
+      this.values[this.size] = highLowContainer.getContainerAtIndex(i);
+      this.size++;
+    }
+  }
+
   private int binarySearch(int begin, int end, char key) {
     return Util.unsignedBinarySearch(keys, begin, end, key);
   }
 
   protected void clear() {
-    this.keys = null;
-    this.values = null;
+    // empty arrays rather than null: the array stays usable if a deserialization fails
+    this.keys = new char[0];
+    this.values = new MappeableContainer[0];
     this.size = 0;
   }
 
@@ -263,15 +316,17 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
     if ((cookie & 0xFFFF) != SERIAL_COOKIE && cookie != SERIAL_COOKIE_NO_RUNCONTAINER) {
       throw new InvalidRoaringFormat("I failed to find a valid cookie.");
     }
-    this.size = ((cookie & 0xFFFF) == SERIAL_COOKIE) ? (cookie >>> 16) + 1
-        : Integer.reverseBytes(in.readInt());
+    final int size =
+        ((cookie & 0xFFFF) == SERIAL_COOKIE)
+            ? (cookie >>> 16) + 1
+            : Integer.reverseBytes(in.readInt());
     // logically we cannot have more than (1<<16) containers.
-    if(this.size > (1<<16)) {
+    if (size < 0 || size > (1 << 16)) {
       throw new InvalidRoaringFormat("Size too large");
     }
-    if ((this.keys == null) || (this.keys.length < this.size)) {
-      this.keys = new char[this.size];
-      this.values = new MappeableContainer[this.size];
+    if ((this.keys == null) || (this.keys.length < size)) {
+      this.keys = new char[size];
+      this.values = new MappeableContainer[size];
     }
 
     byte[] bitmapOfRunContainers = null;
@@ -281,10 +336,10 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
       in.readFully(bitmapOfRunContainers);
     }
 
-    final char keys[] = new char[this.size];
-    final int cardinalities[] = new int[this.size];
-    final boolean isBitmap[] = new boolean[this.size];
-    for (int k = 0; k < this.size; ++k) {
+    final char keys[] = new char[size];
+    final int cardinalities[] = new int[size];
+    final boolean isBitmap[] = new boolean[size];
+    for (int k = 0; k < size; ++k) {
       keys[k] = Character.reverseBytes(in.readChar());
       cardinalities[k] = 1 + (0xFFFF & Character.reverseBytes(in.readChar()));
       isBitmap[k] = cardinalities[k] > MappeableArrayContainer.DEFAULT_MAX_SIZE;
@@ -292,12 +347,12 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
         isBitmap[k] = false;
       }
     }
-    if ((!hasrun) || (this.size >= NO_OFFSET_THRESHOLD)) {
+    if ((!hasrun) || (size >= NO_OFFSET_THRESHOLD)) {
       // skipping the offsets
-      in.skipBytes(this.size * 4);
+      Util.skipFully(in, size * 4);
     }
     // Reading the containers
-    for (int k = 0; k < this.size; ++k) {
+    for (int k = 0; k < size; ++k) {
       MappeableContainer val;
       if (isBitmap[k]) {
         final LongBuffer bitmapArray =
@@ -325,6 +380,9 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
       this.keys[k] = keys[k];
       this.values[k] = val;
     }
+    // the size is only set once all containers have been read: a failed
+    // deserialization leaves an empty bitmap
+    this.size = size;
   }
 
   /**
@@ -353,16 +411,15 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
       throw new InvalidRoaringFormat("I failed to find one of the right cookies. " + cookie);
     }
     boolean hasRunContainers = (cookie & 0xFFFF) == SERIAL_COOKIE;
-    this.size = hasRunContainers ? (cookie >>> 16) + 1 : buffer.getInt();
+    final int size = hasRunContainers ? (cookie >>> 16) + 1 : buffer.getInt();
 
-    if(this.size > (1<<16)) {
+    if (size < 0 || size > (1 << 16)) {
       throw new InvalidRoaringFormat("Size too large");
     }
-    if ((this.keys == null) || (this.keys.length < this.size)) {
-      this.keys = new char[this.size];
-      this.values = new MappeableContainer[this.size];
+    if ((this.keys == null) || (this.keys.length < size)) {
+      this.keys = new char[size];
+      this.values = new MappeableContainer[size];
     }
-
 
     byte[] bitmapOfRunContainers = null;
     boolean hasrun = (cookie & 0xFFFF) == SERIAL_COOKIE;
@@ -371,10 +428,10 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
       buffer.get(bitmapOfRunContainers);
     }
 
-    final char[] keys = new char[this.size];
-    final int[] cardinalities = new int[this.size];
-    final boolean[] isBitmap = new boolean[this.size];
-    for (int k = 0; k < this.size; ++k) {
+    final char[] keys = new char[size];
+    final int[] cardinalities = new int[size];
+    final boolean[] isBitmap = new boolean[size];
+    for (int k = 0; k < size; ++k) {
       keys[k] = buffer.getChar();
       cardinalities[k] = 1 + buffer.getChar();
 
@@ -383,21 +440,21 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
         isBitmap[k] = false;
       }
     }
-    if ((!hasrun) || (this.size >= NO_OFFSET_THRESHOLD)) {
+    if ((!hasrun) || (size >= NO_OFFSET_THRESHOLD)) {
       // skipping the offsets
-      buffer.position(buffer.position() + this.size * 4);
+      buffer.position(buffer.position() + size * 4);
     }
 
     // Reading the containers
-    for (int k = 0; k < this.size; ++k) {
+    for (int k = 0; k < size; ++k) {
       MappeableContainer container;
       if (isBitmap[k]) {
         long[] array = new long[MappeableBitmapContainer.MAX_CAPACITY / 64];
         buffer.asLongBuffer().get(array);
-        container = new MappeableBitmapContainer(cardinalities[k], LongBuffer.wrap(array));
+        container = new MappeableBitmapContainer(LongBuffer.wrap(array), cardinalities[k]);
         buffer.position(buffer.position() + 1024 * 8);
       } else if (bitmapOfRunContainers != null
-              && ((bitmapOfRunContainers[k / 8] & (1 << (k & 7))) != 0)) {
+          && ((bitmapOfRunContainers[k / 8] & (1 << (k & 7))) != 0)) {
 
         int nbrruns = (buffer.getChar());
         int length = 2 * nbrruns;
@@ -415,6 +472,9 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
       this.keys[k] = keys[k];
       this.values[k] = container;
     }
+    // the size is only set once all containers have been read: a failed
+    // deserialization leaves an empty bitmap
+    this.size = size;
   }
 
   // make sure there is capacity for at least k more elements
@@ -437,22 +497,10 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
     return getContainerAtIndex(i).getCardinality();
   }
 
-  // retired method (inefficient)
-  // involves a binary search
-  /*@Override
-  public MappeableContainer getContainer(char x) {
-    final int i = this.binarySearch(0, size, x);
-    if (i < 0) {
-      return null;
-    }
-    return this.values[i];
-  }*/
-  
   @Override
   public int getContainerIndex(char x) {
-    return this.binarySearch(0, size, x);
-  }  
-  
+    return Util.searchForContains(keys, size, x);
+  }
 
   @Override
   public MappeableContainer getContainerAtIndex(int i) {
@@ -479,7 +527,7 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
         try {
           return (MappeableContainerPointer) super.clone();
         } catch (CloneNotSupportedException e) {
-          return null;// will not happen
+          return null; // will not happen
         }
       }
 
@@ -511,7 +559,7 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
 
       @Override
       public boolean hasContainer() {
-        return 0 <= k & k < MutableRoaringArray.this.size;
+        return 0 <= k && k < MutableRoaringArray.this.size;
       }
 
       @Override
@@ -527,16 +575,13 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
       @Override
       public char key() {
         return MutableRoaringArray.this.keys[k];
-
       }
-
 
       @Override
       public void previous() {
         --k;
       }
     };
-
   }
 
   // involves a binary search
@@ -557,21 +602,24 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
 
   @Override
   public boolean equals(Object o) {
-    if (o instanceof ImmutableRoaringArray) {
-      ImmutableRoaringArray srb = (ImmutableRoaringArray)o;
+    if (o instanceof PointableRoaringArray) {
+      PointableRoaringArray srb = (PointableRoaringArray) o;
       if (srb.size() != this.size()) {
         return false;
       }
       MappeableContainerPointer cp = this.getContainerPointer();
       MappeableContainerPointer cpo = srb.getContainerPointer();
-      while(cp.hasContainer() && cpo.hasContainer()) {
-        if(cp.key() != cpo.key()) {
+      while (cp.hasContainer() && cpo.hasContainer()) {
+        if (cp.key() != cpo.key()) {
           return false;
         }
-        if(!cp.getContainer().equals(cpo.getContainer())) {
+        if (!cp.getContainer().equals(cpo.getContainer())) {
           return false;
         }
+        cp.advance();
+        cpo.advance();
       }
+      return true;
     }
     return false;
   }
@@ -598,10 +646,10 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
 
   protected int headerSize() {
     if (hasRunCompression()) {
-      if (size < NO_OFFSET_THRESHOLD) {// for small bitmaps, we omit the offsets
+      if (size < NO_OFFSET_THRESHOLD) { // for small bitmaps, we omit the offsets
         return 4 + (size + 7) / 8 + 4 * size;
       }
-      return 4 + (size + 7) / 8 + 8 * size;// - 4 because we pack the size with the cookie
+      return 4 + (size + 7) / 8 + 8 * size; // - 4 because we pack the size with the cookie
     } else {
       return 4 + 4 + 8 * size;
     }
@@ -630,6 +678,98 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
     size--;
   }
 
+  static final int MERGE_OR = 0;
+  static final int MERGE_XOR = 1;
+  static final int MERGE_LAZY_OR = 2;
+
+  /**
+   * Finishes an in-place union/xor/lazy-union ({@code op}) once the receiver's structure must
+   * change, merging both suffixes into fresh arrays in one pass. Avoids the per-key insert/remove
+   * shift, which is quadratic when keys are interleaved.
+   *
+   * <p>{@code [0, dst)} is already final and copied over. {@code left}/{@code right} are the
+   * receiver/source scan positions. For a union {@code dst == left}; xor may pass
+   * {@code dst < left} to drop an emptied container. Source-only containers are cloned; the source
+   * is read through {@link PointableRoaringArray} as it may be memory-mapped.
+   */
+  void mergeBulk(PointableRoaringArray other, int dst, int left, int right, int op) {
+    final int length1 = this.size;
+    final int length2 = other.size();
+
+    // exact result size for union, tight upper bound for xor
+    int distinct = 0;
+    int l = left;
+    int r = right;
+    while (l < length1 && r < length2) {
+      char k1 = this.keys[l];
+      char k2 = other.getKeyAtIndex(r);
+      if (k1 < k2) {
+        l++;
+      } else if (k1 > k2) {
+        r++;
+      } else {
+        l++;
+        r++;
+      }
+      distinct++;
+    }
+    distinct += (length1 - l) + (length2 - r);
+    final int total = dst + distinct;
+
+    char[] newKeys = new char[total];
+    MappeableContainer[] newValues = new MappeableContainer[total];
+    System.arraycopy(this.keys, 0, newKeys, 0, dst);
+    System.arraycopy(this.values, 0, newValues, 0, dst);
+    int pos = dst;
+
+    while (left < length1 && right < length2) {
+      char k1 = this.keys[left];
+      char k2 = other.getKeyAtIndex(right);
+      if (k1 < k2) {
+        newKeys[pos] = k1;
+        newValues[pos] = this.values[left];
+        pos++;
+        left++;
+      } else if (k1 > k2) {
+        newKeys[pos] = k2;
+        newValues[pos] = other.getContainerAtIndex(right).clone();
+        pos++;
+        right++;
+      } else {
+        MappeableContainer c;
+        if (op == MERGE_XOR) {
+          c = this.values[left].ixor(other.getContainerAtIndex(right));
+        } else if (op == MERGE_LAZY_OR) {
+          c = this.values[left].toBitmapContainer().lazyIOR(other.getContainerAtIndex(right));
+        } else {
+          c = this.values[left].ior(other.getContainerAtIndex(right));
+        }
+        if (op != MERGE_XOR || !c.isEmpty()) {
+          newKeys[pos] = k1;
+          newValues[pos] = c;
+          pos++;
+        }
+        left++;
+        right++;
+      }
+    }
+    while (left < length1) {
+      newKeys[pos] = this.keys[left];
+      newValues[pos] = this.values[left];
+      pos++;
+      left++;
+    }
+    while (right < length2) {
+      newKeys[pos] = other.getKeyAtIndex(right);
+      newValues[pos] = other.getContainerAtIndex(right).clone();
+      pos++;
+      right++;
+    }
+
+    this.keys = newKeys;
+    this.values = newValues;
+    this.size = pos;
+  }
 
   protected void removeIndexRange(int begin, int end) {
     if (end <= begin) {
@@ -649,7 +789,6 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
     this.keys[i] = key;
     this.values[i] = c;
   }
-
 
   protected void resize(int newLength) {
     Arrays.fill(this.keys, newLength, this.size, (char) 0);
@@ -701,7 +840,6 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
     for (int k = 0; k < size; ++k) {
       values[k].writeArray(out);
     }
-
   }
 
   /**
@@ -726,7 +864,7 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
             runMarker |= (1 << j);
           }
         }
-        buf.put((byte)runMarker);
+        buf.put((byte) runMarker);
       }
       int runMarkersLength = buf.position() - offset;
       if (this.size < NO_OFFSET_THRESHOLD) {
@@ -788,10 +926,9 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
     serialize(out);
   }
 
-
   @Override
   public boolean containsForContainerAtIndex(int i, char x) {
-    return getContainerAtIndex(i).contains(x);// no faster way
+    return getContainerAtIndex(i).contains(x); // no faster way
   }
 
   @Override
@@ -810,10 +947,33 @@ public final class MutableRoaringArray implements Cloneable, Externalizable, Poi
     return lastKey << 16 | container.last();
   }
 
+  @Override
+  public int firstSigned() {
+    assertNonEmpty();
+    int index = advanceUntil((char) (1 << 15), -1);
+    if (index == size) { // no negatives
+      index = 0;
+    }
+    char key = getKeyAtIndex(index);
+    MappeableContainer container = getContainerAtIndex(index);
+    return key << 16 | container.first();
+  }
+
+  @Override
+  public int lastSigned() {
+    assertNonEmpty();
+    int index = advanceUntil((char) (1 << 15), -1) - 1;
+    if (index == -1) { // no positives
+      index += size;
+    }
+    char key = getKeyAtIndex(index);
+    MappeableContainer container = getContainerAtIndex(index);
+    return key << 16 | container.last();
+  }
+
   private void assertNonEmpty() {
-    if(size == 0) {
+    if (size == 0) {
       throw new NoSuchElementException("Empty MutableRoaringArray");
     }
   }
-
 }

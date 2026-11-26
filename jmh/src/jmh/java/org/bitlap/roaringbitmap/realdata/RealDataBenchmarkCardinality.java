@@ -1,13 +1,14 @@
 package org.bitlap.roaringbitmap.realdata;
 
-import java.util.concurrent.TimeUnit;
+import org.bitlap.roaringbitmap.realdata.state.RealDataBenchmarkState;
+import org.bitlap.roaringbitmap.realdata.wrapper.Bitmap;
 
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Mode;
 import org.openjdk.jmh.annotations.OutputTimeUnit;
-import org.bitlap.roaringbitmap.realdata.state.RealDataBenchmarkState;
-import org.bitlap.roaringbitmap.realdata.wrapper.Bitmap;
+
+import java.util.concurrent.TimeUnit;
 
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MICROSECONDS)

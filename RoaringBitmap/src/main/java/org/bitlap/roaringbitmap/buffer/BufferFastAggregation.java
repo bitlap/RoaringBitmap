@@ -4,20 +4,25 @@
 
 package org.bitlap.roaringbitmap.buffer;
 
+import org.bitlap.roaringbitmap.BitSetUtil;
 import org.bitlap.roaringbitmap.Util;
 
 import java.nio.CharBuffer;
 import java.nio.LongBuffer;
-import java.util.*;
-
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Iterator;
+import java.util.List;
+import java.util.PriorityQueue;
 
 /**
  * Fast algorithms to aggregate many bitmaps.
- * 
+ *
  * @author Daniel Lemire
  */
 public final class BufferFastAggregation {
-
 
   /**
    * Compute the AND aggregate.
@@ -40,10 +45,10 @@ public final class BufferFastAggregation {
    * @param bitmaps input bitmaps
    * @return aggregated bitmap
    */
-  public static MutableRoaringBitmap and(long[] aggregationBuffer,
-                                         ImmutableRoaringBitmap... bitmaps) {
+  public static MutableRoaringBitmap and(
+      long[] aggregationBuffer, ImmutableRoaringBitmap... bitmaps) {
     if (bitmaps.length > 10) {
-      if(aggregationBuffer.length < 1024) {
+      if (aggregationBuffer.length < 1024) {
         throw new IllegalArgumentException("buffer should have at least 1024 elements.");
       }
       try {
@@ -57,7 +62,7 @@ public final class BufferFastAggregation {
 
   /**
    * Compute the AND aggregate.
-   * 
+   *
    * In practice, calls {#link workShyAnd}
    *
    * @param bitmaps input bitmaps (ImmutableRoaringBitmap or MutableRoaringBitmap)
@@ -76,8 +81,8 @@ public final class BufferFastAggregation {
    * @param bitmaps input bitmaps (ImmutableRoaringBitmap or MutableRoaringBitmap)
    * @return aggregated bitmap
    */
-  public static MutableRoaringBitmap and(long[] aggregationBuffer,
-                                         Iterator<? extends ImmutableRoaringBitmap> bitmaps) {
+  public static MutableRoaringBitmap and(
+      long[] aggregationBuffer, Iterator<? extends ImmutableRoaringBitmap> bitmaps) {
     if (bitmaps.hasNext()) {
       try {
         return workShyAnd(aggregationBuffer, bitmaps);
@@ -88,12 +93,11 @@ public final class BufferFastAggregation {
     return new MutableRoaringBitmap();
   }
 
-
   /**
    * Compute the AND aggregate.
-   * 
+   *
    * In practice, calls {#link naive_and}
-   * 
+   *
    * @param bitmaps input bitmaps
    * @return aggregated bitmap
    */
@@ -121,6 +125,57 @@ public final class BufferFastAggregation {
   }
 
   /**
+   * Checks if bitmaps intersect each other.
+   *
+   * @param bitmaps input bitmaps
+   * @return whether they intersect
+   */
+  public static boolean intersects(ImmutableRoaringBitmap... bitmaps) {
+    switch (bitmaps.length) {
+      case 0:
+        return false;
+      case 1:
+        return !bitmaps[0].isEmpty();
+      case 2:
+        return ImmutableRoaringBitmap.intersects(bitmaps[0], bitmaps[1]);
+      default:
+        return intersectsMultiple(bitmaps);
+    }
+  }
+
+  private static boolean intersectsMultiple(ImmutableRoaringBitmap... bitmaps) {
+    long[] words = new long[1024];
+    char[] keys = BufferUtil.intersectKeys(words, bitmaps);
+    if (keys.length == 0) {
+      return false;
+    }
+    int numKeys = keys.length;
+    outer:
+    for (int i = 0; i < numKeys; i++) {
+      Arrays.fill(words, -1L);
+      MappeableContainer tmp = new MappeableBitmapContainer(LongBuffer.wrap(words), -1);
+      for (ImmutableRoaringBitmap bitmap : bitmaps) {
+        int index = bitmap.highLowContainer.getIndex(keys[i]);
+        MappeableContainer container = bitmap.highLowContainer.getContainerAtIndex(index);
+        // We only assign to 'tmp' when 'tmp != tmp.iand(container)'
+        // as a garbage-collection optimization: we want to avoid
+        // the write barrier. (Richard Startin)
+        MappeableContainer and = tmp.iand(container);
+        if (and != tmp) {
+          tmp = and;
+        }
+        if (tmp.isEmpty()) {
+          continue outer;
+        }
+      }
+      if (!tmp.repairAfterLazy().isEmpty()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Compute cardinality of the OR aggregate.
    *
    * @param bitmaps input bitmaps
@@ -141,7 +196,7 @@ public final class BufferFastAggregation {
 
   /**
    * Convenience method converting one type of iterator into another, to avoid unnecessary warnings.
-   * 
+   *
    * @param i input bitmaps
    * @return an iterator over the provided iterator, with a different type
    */
@@ -160,12 +215,8 @@ public final class BufferFastAggregation {
       }
 
       @Override
-      public void remove() {
-
-      }
-
+      public void remove() {}
     };
-
   }
 
   private static ImmutableRoaringBitmap[] convertToImmutable(MutableRoaringBitmap[] array) {
@@ -174,12 +225,11 @@ public final class BufferFastAggregation {
     return answer;
   }
 
-
   /**
    * Minimizes memory usage while computing the or aggregate on a moderate number of bitmaps.
-   * 
+   *
    * This function runs in linearithmic (O(n log n)) time with respect to the number of bitmaps.
-   * 
+   *
    * @param bitmaps input bitmaps
    * @return aggregated bitmap
    * @see #or(ImmutableRoaringBitmap...)
@@ -234,10 +284,9 @@ public final class BufferFastAggregation {
     return answer;
   }
 
-
   /**
    * Calls naive_or.
-   * 
+   *
    * @param bitmaps input bitmaps (ImmutableRoaringBitmap or MutableRoaringBitmap)
    * @return aggregated bitmap
    */
@@ -248,9 +297,9 @@ public final class BufferFastAggregation {
 
   /**
    * Minimizes memory usage while computing the or aggregate on a moderate number of bitmaps.
-   * 
+   *
    * This function runs in linearithmic (O(n log n)) time with respect to the number of bitmaps.
-   * 
+   *
    * @param bitmaps input bitmaps
    * @return aggregated bitmap
    * @see #or(ImmutableRoaringBitmap...)
@@ -259,12 +308,11 @@ public final class BufferFastAggregation {
     return horizontal_or(convertToImmutable(bitmaps));
   }
 
-
   /**
    * Minimizes memory usage while computing the xor aggregate on a moderate number of bitmaps.
-   * 
+   *
    * This function runs in linearithmic (O(n log n)) time with respect to the number of bitmaps.
-   * 
+   *
    * @param bitmaps input bitmaps
    * @return aggregated bitmap
    * @see #xor(ImmutableRoaringBitmap...)
@@ -305,7 +353,9 @@ public final class BufferFastAggregation {
           break;
         }
       }
-      answer.getMappeableRoaringArray().append(x1.key(), newc);
+      if (!newc.isEmpty()) { // the inputs cancelled out in this block
+        answer.getMappeableRoaringArray().append(x1.key(), newc);
+      }
       x1.advance();
       if (x1.getContainer() != null) {
         pq.add(x1);
@@ -320,9 +370,9 @@ public final class BufferFastAggregation {
 
   /**
    * Minimizes memory usage while computing the xor aggregate on a moderate number of bitmaps.
-   * 
+   *
    * This function runs in linearithmic (O(n log n)) time with respect to the number of bitmaps.
-   * 
+   *
    * @param bitmaps input bitmaps
    * @return aggregated bitmap
    * @see #xor(ImmutableRoaringBitmap...)
@@ -331,14 +381,13 @@ public final class BufferFastAggregation {
     return horizontal_xor(convertToImmutable(bitmaps));
   }
 
-
   /**
    * Compute overall AND between bitmaps two-by-two.
    *
    * Performance hint: if you have very large and tiny bitmaps,
    * it may be beneficial performance-wise to put a tiny bitmap
    * in first position.
-   * 
+   *
    * This function runs in linear time with respect to the number of bitmaps.
    *
    * @param bitmaps input bitmaps
@@ -374,7 +423,7 @@ public final class BufferFastAggregation {
    * Performance hint: if you have very large and tiny bitmaps,
    * it may be beneficial performance-wise to put a tiny bitmap
    * in first position.
-   * 
+   *
    * This function runs in linear time with respect to the number of bitmaps.
    *
    * @param bitmaps input bitmaps (ImmutableRoaringBitmap or MutableRoaringBitmap)
@@ -398,7 +447,7 @@ public final class BufferFastAggregation {
    * Performance hint: if you have very large and tiny bitmaps,
    * it may be beneficial performance-wise to put a tiny bitmap
    * in first position.
-   * 
+   *
    * This function runs in linear time with respect to the number of bitmaps.
    *
    * @param bitmaps input bitmaps
@@ -423,42 +472,15 @@ public final class BufferFastAggregation {
    * @param bitmaps the inputs
    * @return the intersection of the bitmaps
    */
-  static MutableRoaringBitmap workShyAnd(long[] aggregationBuffer,
-                                         ImmutableRoaringBitmap... bitmaps) {
+  static MutableRoaringBitmap workShyAnd(
+      long[] aggregationBuffer, ImmutableRoaringBitmap... bitmaps) {
     long[] words = aggregationBuffer;
-    ImmutableRoaringBitmap first = bitmaps[0];
-    for (int i = 0; i < first.highLowContainer.size(); ++i) {
-      char key = first.highLowContainer.getKeyAtIndex(i);
-      words[key >>> 6] |= 1L << key;
-    }
-    int numContainers = first.highLowContainer.size();
-    for (int i = 1; i < bitmaps.length && numContainers > 0; ++i) {
-      final char[] keys;
-      if (bitmaps[i].highLowContainer instanceof MutableRoaringArray) {
-        keys = ((MutableRoaringArray) bitmaps[i].highLowContainer).keys;
-      } else {
-        keys = new char[bitmaps[i].highLowContainer.size()];
-        for (int j = 0; j < keys.length; ++j) {
-          keys[j] = bitmaps[i].highLowContainer.getKeyAtIndex(j);
-        }
-      }
-      numContainers = BufferUtil.intersectArrayIntoBitmap(words,
-              CharBuffer.wrap(keys),
-              bitmaps[i].highLowContainer.size());
-    }
-    if (numContainers == 0) {
+    char[] keys = BufferUtil.intersectKeys(words, bitmaps);
+    if (keys.length == 0) {
       return new MutableRoaringBitmap();
     }
-    char[] keys = new char[numContainers];
-    int base = 0;
-    int pos = 0;
-    for (long word : words) {
-      while (word != 0L) {
-        keys[pos++] = (char)(base + Long.numberOfTrailingZeros(word));
-        word &= (word - 1);
-      }
-      base += 64;
-    }
+    int numContainers = keys.length;
+
     MappeableContainer[][] containers = new MappeableContainer[numContainers][bitmaps.length];
     for (int i = 0; i < bitmaps.length; ++i) {
       ImmutableRoaringBitmap bitmap = bitmaps[i];
@@ -472,12 +494,15 @@ public final class BufferFastAggregation {
     }
 
     MutableRoaringArray array =
-            new MutableRoaringArray(keys, new MappeableContainer[numContainers], 0);
+        new MutableRoaringArray(keys, new MappeableContainer[numContainers], 0);
     for (int i = 0; i < numContainers; ++i) {
       MappeableContainer[] slice = containers[i];
       Arrays.fill(words, -1L);
       MappeableContainer tmp = new MappeableBitmapContainer(LongBuffer.wrap(words), -1);
       for (MappeableContainer container : slice) {
+        // We only assign to 'tmp' when 'tmp != tmp.iand(container)'
+        // as a garbage-collection optimization: we want to avoid
+        // the write barrier. (Richard Startin)
         MappeableContainer and = tmp.iand(container);
         if (and != tmp) {
           tmp = and;
@@ -499,8 +524,8 @@ public final class BufferFastAggregation {
    * @param bitmaps the inputs
    * @return the intersection of the bitmaps
    */
-  static MutableRoaringBitmap workShyAnd(long[] aggregationBuffer,
-                                         Iterator<? extends ImmutableRoaringBitmap> bitmaps) {
+  static MutableRoaringBitmap workShyAnd(
+      long[] aggregationBuffer, Iterator<? extends ImmutableRoaringBitmap> bitmaps) {
     long[] words = aggregationBuffer;
     List<ImmutableRoaringBitmap> collected = new ArrayList<>();
     ImmutableRoaringBitmap first = bitmaps.next();
@@ -524,23 +549,15 @@ public final class BufferFastAggregation {
           keys[j] = bitmap.highLowContainer.getKeyAtIndex(j);
         }
       }
-      numContainers = BufferUtil.intersectArrayIntoBitmap(words,
-              CharBuffer.wrap(keys),
-              bitmap.highLowContainer.size());
+      numContainers =
+          BufferUtil.intersectArrayIntoBitmap(
+              words, CharBuffer.wrap(keys), bitmap.highLowContainer.size());
     }
     if (numContainers == 0) {
       return new MutableRoaringBitmap();
     }
-    char[] keys = new char[numContainers];
-    int base = 0;
-    int pos = 0;
-    for (long word : words) {
-      while (word != 0L) {
-        keys[pos++] = (char)(base + Long.numberOfTrailingZeros(word));
-        word &= (word - 1);
-      }
-      base += 64;
-    }
+    char[] keys = BitSetUtil.arrayContainerBufferOf(0, words.length, numContainers, words);
+
     MappeableContainer[][] containers = new MappeableContainer[numContainers][bitmapCount];
     for (int i = 0; i < bitmapCount; ++i) {
       ImmutableRoaringBitmap bitmap = collected.get(i);
@@ -554,15 +571,22 @@ public final class BufferFastAggregation {
     }
 
     MutableRoaringArray array =
-            new MutableRoaringArray(keys, new MappeableContainer[numContainers], 0);
+        new MutableRoaringArray(keys, new MappeableContainer[numContainers], 0);
+    outer:
     for (int i = 0; i < numContainers; ++i) {
       MappeableContainer[] slice = containers[i];
       Arrays.fill(words, -1L);
       MappeableContainer tmp = new MappeableBitmapContainer(LongBuffer.wrap(words), -1);
       for (MappeableContainer container : slice) {
+        // We only assign to 'tmp' when 'tmp != tmp.iand(container)'
+        // as a garbage-collection optimization: we want to avoid
+        // the write barrier. (Richard Startin)
         MappeableContainer and = tmp.iand(container);
         if (and != tmp) {
           tmp = and;
+        }
+        if (tmp.isEmpty()) {
+          continue outer;
         }
       }
       tmp = tmp.repairAfterLazy();
@@ -575,54 +599,29 @@ public final class BufferFastAggregation {
 
   private static int workShyAndCardinality(ImmutableRoaringBitmap... bitmaps) {
     long[] words = new long[1024];
-    ImmutableRoaringBitmap first = bitmaps[0];
-    for (int i = 0; i < first.highLowContainer.size(); ++i) {
-      char key = first.highLowContainer.getKeyAtIndex(i);
-      words[key >>> 6] |= 1L << key;
-    }
-    int numKeys = first.highLowContainer.size();
-    for (int i = 1; i < bitmaps.length && numKeys > 0; ++i) {
-      final char[] keys;
-      if (bitmaps[i].highLowContainer instanceof MutableRoaringArray) {
-        keys = ((MutableRoaringArray) bitmaps[i].highLowContainer).keys;
-      } else {
-        keys = new char[bitmaps[i].highLowContainer.size()];
-        for (int j = 0; j < keys.length; ++j) {
-          keys[j] = bitmaps[i].highLowContainer.getKeyAtIndex(j);
-        }
-      }
-      numKeys = BufferUtil.intersectArrayIntoBitmap(words,
-          CharBuffer.wrap(keys),
-          bitmaps[i].highLowContainer.size());
-    }
-    if (numKeys == 0) {
+    char[] keys = BufferUtil.intersectKeys(words, bitmaps);
+    if (keys.length == 0) {
       return 0;
-    }
-    char[] keys = new char[numKeys];
-    int base = 0;
-    int pos = 0;
-    for (long word : words) {
-      while (word != 0L) {
-        keys[pos++] = (char)(base + Long.numberOfTrailingZeros(word));
-        word &= (word - 1);
-      }
-      base += 64;
     }
 
     LongBuffer longBuffer = LongBuffer.wrap(words);
     int cardinality = 0;
+    outer:
     for (char key : keys) {
       Arrays.fill(words, -1L);
       MappeableContainer tmp = new MappeableBitmapContainer(longBuffer, -1);
       for (ImmutableRoaringBitmap bitmap : bitmaps) {
         int index = bitmap.highLowContainer.getIndex(key);
-        if (index < 0) {
-          continue;
-        }
         MappeableContainer container = bitmap.highLowContainer.getContainerAtIndex(index);
+        // We only assign to 'tmp' when 'tmp != tmp.iand(container)'
+        // as a garbage-collection optimization: we want to avoid
+        // the write barrier. (Richard Startin)
         MappeableContainer and = tmp.iand(container);
         if (and != tmp) {
           tmp = and;
+        }
+        if (tmp.isEmpty()) {
+          continue outer;
         }
       }
       cardinality += tmp.repairAfterLazy().getCardinality();
@@ -643,16 +642,7 @@ public final class BufferFastAggregation {
       }
     }
     int numKeys = Util.cardinalityInBitmapRange(words, minKey, maxKey + 1);
-    char[] keys = new char[numKeys];
-    int base = 0;
-    int pos = 0;
-    for (long word : words) {
-      while (word != 0L) {
-        keys[pos++] = (char)(base + Long.numberOfTrailingZeros(word));
-        word &= (word - 1);
-      }
-      base += 64;
-    }
+    char[] keys = BitSetUtil.arrayContainerBufferOf(0, words.length, numKeys, words);
 
     LongBuffer longBuffer = LongBuffer.wrap(words);
     int cardinality = 0;
@@ -679,7 +669,7 @@ public final class BufferFastAggregation {
    * Computes the intersection by first intersecting the keys, avoids
    * materialising containers, limits memory usage. You must provide a long[] array
    * of length at least 1024, initialized with zeroes. We do not check whether the array
-   * is initialized with zeros: it is the caller's responsability. 
+   * is initialized with zeros: it is the caller's responsability.
    * You should expect this function to be slower than workShyAnd and the reduction
    * in memory usage might be small.
    *
@@ -687,60 +677,37 @@ public final class BufferFastAggregation {
    * @param bitmaps the inputs
    * @return the intersection of the bitmaps
    */
-  public static MutableRoaringBitmap workAndMemoryShyAnd(long[] buffer, 
-      ImmutableRoaringBitmap... bitmaps) {
-    if(buffer.length < 1024) {
+  public static MutableRoaringBitmap workAndMemoryShyAnd(
+      long[] buffer, ImmutableRoaringBitmap... bitmaps) {
+    if (buffer.length < 1024) {
       throw new IllegalArgumentException("buffer should have at least 1024 elements.");
-    } 
+    }
     long[] words = buffer;
-    ImmutableRoaringBitmap first = bitmaps[0];
-    for (int i = 0; i < first.highLowContainer.size(); ++i) {
-      char key = first.highLowContainer.getKeyAtIndex(i);
-      words[key >>> 6] |= 1L << key;
-    }
-    int numContainers = first.highLowContainer.size();
-    for (int i = 1; i < bitmaps.length && numContainers > 0; ++i) {
-      final char[] keys;
-      if (bitmaps[i].highLowContainer instanceof MutableRoaringArray) {
-        keys = ((MutableRoaringArray) bitmaps[i].highLowContainer).keys;
-      } else {
-        keys = new char[bitmaps[i].highLowContainer.size()];
-        for (int j = 0; j < keys.length; ++j) {
-          keys[j] = bitmaps[i].highLowContainer.getKeyAtIndex(j);
-        }
-      }
-      numContainers = BufferUtil.intersectArrayIntoBitmap(words,
-              CharBuffer.wrap(keys),
-              bitmaps[i].highLowContainer.size());
-    }
-    if (numContainers == 0) {
+    char[] keys = BufferUtil.intersectKeys(words, bitmaps);
+    if (keys.length == 0) {
       return new MutableRoaringBitmap();
     }
-    char[] keys = new char[numContainers];
-    int base = 0;
-    int pos = 0;
-    for (long word : words) {
-      while (word != 0L) {
-        keys[pos++] = (char)(base + Long.numberOfTrailingZeros(word));
-        word &= (word - 1);
-      }
-      base += 64;
-    }
+    int numContainers = keys.length;
+
     MutableRoaringArray array =
-            new MutableRoaringArray(keys, new MappeableContainer[numContainers], 0);
+        new MutableRoaringArray(keys, new MappeableContainer[numContainers], 0);
+    outer:
     for (int i = 0; i < numContainers; ++i) {
       char MatchingKey = keys[i];
       Arrays.fill(words, -1L);
       MappeableContainer tmp = new MappeableBitmapContainer(LongBuffer.wrap(words), -1);
-      for(ImmutableRoaringBitmap bitmap: bitmaps) {
+      for (ImmutableRoaringBitmap bitmap : bitmaps) {
         int idx = bitmap.highLowContainer.getIndex(MatchingKey);
-        if(idx < 0) {
-          continue;
-        }
         MappeableContainer container = bitmap.highLowContainer.getContainerAtIndex(idx);
+        // We only assign to 'tmp' when 'tmp != tmp.iand(container)'
+        // as a garbage-collection optimization: we want to avoid
+        // the write barrier. (Richard Startin)
         MappeableContainer and = tmp.iand(container);
         if (and != tmp) {
           tmp = and;
+        }
+        if (tmp.isEmpty()) {
+          continue outer;
         }
       }
       tmp = tmp.repairAfterLazy();
@@ -753,7 +720,7 @@ public final class BufferFastAggregation {
 
   /**
    * Compute overall OR between bitmaps two-by-two.
-   * 
+   *
    * This function runs in linear time with respect to the number of bitmaps.
    *
    * @param bitmaps input bitmaps
@@ -770,7 +737,7 @@ public final class BufferFastAggregation {
 
   /**
    * Compute overall OR between bitmaps two-by-two.
-   * 
+   *
    * This function runs in linear time with respect to the number of bitmaps.
    *
    * @param bitmaps input bitmaps (ImmutableRoaringBitmap or MutableRoaringBitmap)
@@ -784,8 +751,6 @@ public final class BufferFastAggregation {
     answer.repairAfterLazy();
     return answer;
   }
-
-
 
   /**
    * Compute overall OR between bitmaps two-by-two.
@@ -806,7 +771,7 @@ public final class BufferFastAggregation {
 
   /**
    * Compute overall XOR between bitmaps two-by-two.
-   * 
+   *
    * This function runs in linear time with respect to the number of bitmaps.
    *
    * @param bitmaps input bitmaps
@@ -822,7 +787,7 @@ public final class BufferFastAggregation {
 
   /**
    * Compute overall XOR between bitmaps two-by-two.
-   * 
+   *
    * This function runs in linear time with respect to the number of bitmaps.
    *
    * @param bitmaps input bitmaps (ImmutableRoaringBitmap or MutableRoaringBitmap)
@@ -836,10 +801,9 @@ public final class BufferFastAggregation {
     return answer;
   }
 
-
   /**
    * Compute overall XOR between bitmaps two-by-two.
-   * 
+   *
    * This function runs in linear time with respect to the number of bitmaps.
    *
    * @param bitmaps input bitmaps
@@ -853,7 +817,6 @@ public final class BufferFastAggregation {
     return answer;
   }
 
-
   /**
    * Compute overall OR between bitmaps.
    *
@@ -863,7 +826,6 @@ public final class BufferFastAggregation {
   public static MutableRoaringBitmap or(ImmutableRoaringBitmap... bitmaps) {
     return naive_or(bitmaps);
   }
-
 
   /**
    * Compute overall OR between bitmaps.
@@ -887,9 +849,9 @@ public final class BufferFastAggregation {
 
   /**
    * Uses a priority queue to compute the or aggregate.
-   * 
+   *
    * This function runs in linearithmic (O(n log n)) time with respect to the number of bitmaps.
-   * 
+   *
    * @param bitmaps input bitmaps
    * @return aggregated bitmap
    * @see #horizontal_or(ImmutableRoaringBitmap...)
@@ -907,12 +869,15 @@ public final class BufferFastAggregation {
     for (int k = 0; k < sizes.length; ++k) {
       sizes[k] = buffer[k].serializedSizeInBytes();
     }
-    PriorityQueue<Integer> pq = new PriorityQueue<>(128, new Comparator<Integer>() {
-      @Override
-      public int compare(Integer a, Integer b) {
-        return sizes[a] - sizes[b];
-      }
-    });
+    PriorityQueue<Integer> pq =
+        new PriorityQueue<>(
+            128,
+            new Comparator<Integer>() {
+              @Override
+              public int compare(Integer a, Integer b) {
+                return sizes[a] - sizes[b];
+              }
+            });
     for (int k = 0; k < sizes.length; ++k) {
       pq.add(k);
     }
@@ -920,8 +885,9 @@ public final class BufferFastAggregation {
       Integer x1 = pq.poll();
       Integer x2 = pq.poll();
       if (istmp[x1] && istmp[x2]) {
-        buffer[x1] = MutableRoaringBitmap.lazyorfromlazyinputs((MutableRoaringBitmap) buffer[x1],
-            (MutableRoaringBitmap) buffer[x2]);
+        buffer[x1] =
+            MutableRoaringBitmap.lazyorfromlazyinputs(
+                (MutableRoaringBitmap) buffer[x1], (MutableRoaringBitmap) buffer[x2]);
         sizes[x1] = buffer[x1].serializedSizeInBytes();
         pq.add(x1);
       } else if (istmp[x2]) {
@@ -946,9 +912,9 @@ public final class BufferFastAggregation {
 
   /**
    * Uses a priority queue to compute the or aggregate.
-   * 
+   *
    * This function runs in linearithmic (O(n log n)) time with respect to the number of bitmaps.
-   * 
+   *
    * @param bitmaps input bitmaps
    * @return aggregated bitmap
    * @see #horizontal_or(ImmutableRoaringBitmap...)
@@ -968,12 +934,15 @@ public final class BufferFastAggregation {
     for (int k = 0; k < sizes.length; ++k) {
       sizes[k] = buffer.get(k).getLongSizeInBytes();
     }
-    PriorityQueue<Integer> pq = new PriorityQueue<>(128, new Comparator<Integer>() {
-      @Override
-      public int compare(Integer a, Integer b) {
-        return (int)(sizes[a] - sizes[b]);
-      }
-    });
+    PriorityQueue<Integer> pq =
+        new PriorityQueue<>(
+            128,
+            new Comparator<Integer>() {
+              @Override
+              public int compare(Integer a, Integer b) {
+                return (int) (sizes[a] - sizes[b]);
+              }
+            });
     for (int k = 0; k < sizes.length; ++k) {
       pq.add(k);
     }
@@ -984,8 +953,10 @@ public final class BufferFastAggregation {
       Integer x1 = pq.poll();
       Integer x2 = pq.poll();
       if (istmp[x1] && istmp[x2]) {
-        buffer.set(x1, MutableRoaringBitmap.lazyorfromlazyinputs(
-            (MutableRoaringBitmap) buffer.get(x1), (MutableRoaringBitmap) buffer.get(x2)));
+        buffer.set(
+            x1,
+            MutableRoaringBitmap.lazyorfromlazyinputs(
+                (MutableRoaringBitmap) buffer.get(x1), (MutableRoaringBitmap) buffer.get(x2)));
         sizes[x1] = buffer.get(x1).getLongSizeInBytes();
         pq.add(x1);
       } else if (istmp[x2]) {
@@ -1010,9 +981,9 @@ public final class BufferFastAggregation {
 
   /**
    * Uses a priority queue to compute the xor aggregate.
-   * 
+   *
    * This function runs in linearithmic (O(n log n)) time with respect to the number of bitmaps.
-   * 
+   *
    * @param bitmaps input bitmaps
    * @return aggregated bitmap
    * @see #horizontal_xor(ImmutableRoaringBitmap...)
@@ -1023,12 +994,14 @@ public final class BufferFastAggregation {
       throw new IllegalArgumentException("Expecting at least 2 bitmaps");
     }
     final PriorityQueue<ImmutableRoaringBitmap> pq =
-        new PriorityQueue<>(bitmaps.length, new Comparator<ImmutableRoaringBitmap>() {
-          @Override
-          public int compare(ImmutableRoaringBitmap a, ImmutableRoaringBitmap b) {
-            return (int)(a.getLongSizeInBytes() - b.getLongSizeInBytes());
-          }
-        });
+        new PriorityQueue<>(
+            bitmaps.length,
+            new Comparator<ImmutableRoaringBitmap>() {
+              @Override
+              public int compare(ImmutableRoaringBitmap a, ImmutableRoaringBitmap b) {
+                return (int) (a.getLongSizeInBytes() - b.getLongSizeInBytes());
+              }
+            });
     Collections.addAll(pq, bitmaps);
     while (pq.size() > 1) {
       final ImmutableRoaringBitmap x1 = pq.poll();
@@ -1038,10 +1011,9 @@ public final class BufferFastAggregation {
     return (MutableRoaringBitmap) pq.poll();
   }
 
-
   /**
    * Compute overall XOR between bitmaps.
-   * 
+   *
    *
    * @param bitmaps input bitmaps
    * @return aggregated bitmap
@@ -1049,7 +1021,6 @@ public final class BufferFastAggregation {
   public static MutableRoaringBitmap xor(ImmutableRoaringBitmap... bitmaps) {
     return naive_xor(bitmaps);
   }
-
 
   /**
    * Compute overall XOR between bitmaps.
@@ -1061,10 +1032,9 @@ public final class BufferFastAggregation {
     return naive_xor(bitmaps);
   }
 
-
   /**
    * Compute overall XOR between bitmaps.
-   * 
+   *
    *
    * @param bitmaps input bitmaps
    * @return aggregated bitmap
@@ -1076,8 +1046,5 @@ public final class BufferFastAggregation {
   /**
    * Private constructor to prevent instantiation of utility class
    */
-  private BufferFastAggregation() {
-
-  }
-
+  private BufferFastAggregation() {}
 }

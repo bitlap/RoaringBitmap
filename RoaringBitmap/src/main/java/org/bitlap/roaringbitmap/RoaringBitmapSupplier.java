@@ -6,7 +6,7 @@ package org.bitlap.roaringbitmap;
 /**
  * A {@link BitmapDataProviderSupplier} providing {@link RoaringBitmap} as
  * {@link BitmapDataProvider}
- * 
+ *
  * @author Benoit Lacelle
  *
  */
@@ -16,5 +16,4 @@ public class RoaringBitmapSupplier implements BitmapDataProviderSupplier {
   public BitmapDataProvider newEmpty() {
     return new RoaringBitmap();
   }
-
 }

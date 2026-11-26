@@ -2,14 +2,12 @@
  * (c) the authors Licensed under the Apache License, Version 2.0.
  */
 
-
-
 /**
  * The org.bitlap.roaringbitmap package  provides
  * one class ({@link org.bitlap.roaringbitmap.RoaringBitmap}) that   users
  * can rely upon for fast set of integers.
- * 
- * 
+ *
+ *
  * <pre>
  * {@code
  *      import org.bitlap.roaringbitmap.*;
@@ -18,7 +16,7 @@
  *
  *      RoaringBitmap r1 = new RoaringBitmap();
  *      for(int k = 4000; k<4255;++k) r1.add(k);
- *      
+ *
  *      RoaringBitmap r2 = new RoaringBitmap();
  *      for(int k = 1000; k<4255; k+=2) r2.add(k);
  *
@@ -34,4 +32,3 @@
  *
  */
 package org.bitlap.roaringbitmap;
-

@@ -4,7 +4,15 @@
 
 package org.bitlap.roaringbitmap.buffer;
 
-import org.bitlap.roaringbitmap.*;
+import static org.bitlap.roaringbitmap.buffer.MappeableBitmapContainer.MAX_CAPACITY;
+
+import org.bitlap.roaringbitmap.ArrayContainer;
+import org.bitlap.roaringbitmap.CharIterator;
+import org.bitlap.roaringbitmap.Container;
+import org.bitlap.roaringbitmap.ContainerBatchIterator;
+import org.bitlap.roaringbitmap.IntConsumer;
+import org.bitlap.roaringbitmap.PeekableCharIterator;
+import org.bitlap.roaringbitmap.Util;
 
 import java.io.DataOutput;
 import java.io.IOException;
@@ -16,18 +24,15 @@ import java.nio.CharBuffer;
 import java.util.Arrays;
 import java.util.Iterator;
 
-import static org.bitlap.roaringbitmap.buffer.MappeableBitmapContainer.MAX_CAPACITY;
-
-
 /**
- * Simple container made of an array of 16-bit integers. Unlike org.roaringbitmap.ArrayContainer,
+ * Simple container made of an array of 16-bit integers. Unlike org.bitlap.roaringbitmap.ArrayContainer,
  * this class uses a CharBuffer to store data.
  */
 public final class MappeableArrayContainer extends MappeableContainer implements Cloneable {
   private static final int DEFAULT_INIT_SIZE = 4;
   private static final int ARRAY_LAZY_LOWERBOUND = 1024;
   protected static final int DEFAULT_MAX_SIZE = 4096; // containers with DEFAULT_MAX_SZE or less
-                                                      // integers should be ArrayContainers
+  // integers should be ArrayContainers
 
   private static final long serialVersionUID = 1L;
 
@@ -41,10 +46,7 @@ public final class MappeableArrayContainer extends MappeableContainer implements
 
   protected int cardinality = 0;
 
-
   protected CharBuffer content;
-
-
 
   /**
    * Create an array container with default capacity
@@ -66,7 +68,6 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     this.cardinality = bc.getCardinality();
     this.content = bc.toCharBuffer();
   }
-
 
   /**
    * Create an array container with specified capacity
@@ -96,7 +97,7 @@ public final class MappeableArrayContainer extends MappeableContainer implements
 
   private MappeableArrayContainer(int newCard, CharBuffer newContent) {
     this.cardinality = newCard;
-    CharBuffer tmp = newContent.duplicate();// for thread-safety
+    CharBuffer tmp = newContent.duplicate(); // for thread-safety
     this.content = CharBuffer.allocate(Math.max(newCard, tmp.limit()));
     tmp.rewind();
     this.content.put(tmp);
@@ -130,7 +131,8 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     if (indexstart < 0) {
       indexstart = -indexstart - 1;
     }
-    int indexend = BufferUtil.unsignedBinarySearch(content, 0, cardinality, (char) (end - 1));
+    int indexend =
+        BufferUtil.unsignedBinarySearch(content, indexstart, cardinality, (char) (end - 1));
     if (indexend < 0) {
       indexend = -indexend - 1;
     } else {
@@ -146,8 +148,8 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     if (!BufferUtil.isBackedBySimpleArray(answer.content)) {
       throw new RuntimeException("Should not happen. Internal bug.");
     }
-    BufferUtil.arraycopy(content, indexend, answer.content, indexstart + rangelength,
-        cardinality - indexend);
+    BufferUtil.arraycopy(
+        content, indexend, answer.content, indexstart + rangelength, cardinality - indexend);
     char[] answerarray = answer.content.array();
     for (int k = 0; k < rangelength; ++k) {
       answerarray[k + indexstart] = (char) (begin + k);
@@ -165,8 +167,7 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     if (BufferUtil.isBackedBySimpleArray(this.content)) {
       char[] sarray = content.array();
 
-      if (cardinality == 0 || (cardinality > 0
-              && (x) > (sarray[cardinality - 1]))) {
+      if (cardinality == 0 || (cardinality > 0 && (x) > (sarray[cardinality - 1]))) {
         if (cardinality >= DEFAULT_MAX_SIZE) {
           return toBitmapContainer().add(x);
         }
@@ -198,8 +199,7 @@ public final class MappeableArrayContainer extends MappeableContainer implements
         }
       }
     } else {
-      if (cardinality == 0 || (cardinality > 0
-              && (x) > (content.get(cardinality - 1)))) {
+      if (cardinality == 0 || (cardinality > 0 && (x) > (content.get(cardinality - 1)))) {
         if (cardinality >= DEFAULT_MAX_SIZE) {
           return toBitmapContainer().add(x);
         }
@@ -242,6 +242,22 @@ public final class MappeableArrayContainer extends MappeableContainer implements
   }
 
   @Override
+  public Boolean validate() {
+    if (cardinality <= 0) {
+      return false;
+    }
+    if (cardinality > DEFAULT_MAX_SIZE) {
+      return false;
+    }
+    for (int k = 1; k < cardinality; ++k) {
+      if (content.get(k - 1) >= content.get(k)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @Override
   public boolean isFull() {
     return false;
   }
@@ -281,7 +297,6 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     }
   }
 
-
   @Override
   public MappeableArrayContainer and(final MappeableArrayContainer value2) {
 
@@ -290,13 +305,21 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     MappeableArrayContainer answer = new MappeableArrayContainer(desiredCapacity);
     if (BufferUtil.isBackedBySimpleArray(this.content)
         && BufferUtil.isBackedBySimpleArray(value2.content)) {
-      answer.cardinality = org.bitlap.roaringbitmap.Util.unsignedIntersect2by2(
-          value1.content.array(), value1.getCardinality(),
-          value2.content.array(), value2.getCardinality(),
-          answer.content.array());
+      answer.cardinality =
+          org.bitlap.roaringbitmap.Util.unsignedIntersect2by2(
+              value1.content.array(),
+              value1.getCardinality(),
+              value2.content.array(),
+              value2.getCardinality(),
+              answer.content.array());
     } else {
-      answer.cardinality = BufferUtil.unsignedIntersect2by2(value1.content, value1.getCardinality(),
-          value2.content, value2.getCardinality(), answer.content.array());
+      answer.cardinality =
+          BufferUtil.unsignedIntersect2by2(
+              value1.content,
+              value1.getCardinality(),
+              value2.content,
+              value2.getCardinality(),
+              answer.content.array());
     }
     return answer;
   }
@@ -311,7 +334,6 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     return value2.and(this);
   }
 
-
   @Override
   public MappeableArrayContainer andNot(final MappeableArrayContainer value2) {
     final MappeableArrayContainer value1 = this;
@@ -321,11 +343,19 @@ public final class MappeableArrayContainer extends MappeableContainer implements
         && BufferUtil.isBackedBySimpleArray(value2.content)) {
       answer.cardinality =
           org.bitlap.roaringbitmap.Util.unsignedDifference(
-              value1.content.array(), value1.getCardinality(),
-              value2.content.array(), value2.getCardinality(), answer.content.array());
+              value1.content.array(),
+              value1.getCardinality(),
+              value2.content.array(),
+              value2.getCardinality(),
+              answer.content.array());
     } else {
-      answer.cardinality = BufferUtil.unsignedDifference(value1.content, value1.getCardinality(),
-          value2.content, value2.getCardinality(), answer.content.array());
+      answer.cardinality =
+          BufferUtil.unsignedDifference(
+              value1.content,
+              value1.getCardinality(),
+              value2.content,
+              value2.getCardinality(),
+              answer.content.array());
     }
     return answer;
   }
@@ -333,7 +363,7 @@ public final class MappeableArrayContainer extends MappeableContainer implements
   @Override
   public MappeableArrayContainer andNot(MappeableBitmapContainer value2) {
 
-    final MappeableArrayContainer answer = new MappeableArrayContainer(content.limit());
+    final MappeableArrayContainer answer = new MappeableArrayContainer(cardinality);
     int pos = 0;
     char[] sarray = answer.content.array();
     if (BufferUtil.isBackedBySimpleArray(this.content)) {
@@ -341,13 +371,13 @@ public final class MappeableArrayContainer extends MappeableContainer implements
       for (int k = 0; k < cardinality; ++k) {
         char v = c[k];
         sarray[pos] = v;
-        pos += 1 - (int)value2.bitValue(v);
+        pos += 1 - (int) value2.bitValue(v);
       }
     } else {
       for (int k = 0; k < cardinality; ++k) {
         char v = this.content.get(k);
         sarray[pos] = v;
-        pos += 1 - (int)value2.bitValue(v);
+        pos += 1 - (int) value2.bitValue(v);
       }
     }
     answer.cardinality = pos;
@@ -381,7 +411,6 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     write += cardinality - read;
     answer.cardinality = write;
     return answer;
-
   }
 
   @Override
@@ -396,7 +425,7 @@ public final class MappeableArrayContainer extends MappeableContainer implements
 
   @Override
   public boolean contains(final char x) {
-    return BufferUtil.unsignedBinarySearch(content, 0, cardinality, x) >= 0;
+    return BufferUtil.searchForContains(content, cardinality, x) >= 0;
   }
 
   /**
@@ -409,9 +438,22 @@ public final class MappeableArrayContainer extends MappeableContainer implements
    * @return whether the container contains the value x
    */
   public static boolean contains(ByteBuffer buf, int position, final char x, int cardinality) {
-    return BufferUtil.unsignedBinarySearch(buf, position, 0, cardinality, x) >= 0;
+    // Lower-bound search (no early exit on equality), finished by a linear scan.
+    int low = 0;
+    int high = cardinality;
+    while (high - low > 32) {
+      final int middle = (low + high) >>> 1;
+      if (buf.getChar(position + 2 * middle) < x) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    while (low < high && buf.getChar(position + 2 * low) < x) {
+      low++;
+    }
+    return low < cardinality && buf.getChar(position + 2 * low) == x;
   }
-
 
   // in order
   // not thread-safe
@@ -453,7 +495,6 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     }
     return false;
   }
-
 
   @Override
   public void fillLeastSignificant16bits(int[] x, int i, int mask) {
@@ -542,7 +583,7 @@ public final class MappeableArrayContainer extends MappeableContainer implements
   }
 
   @Override
-  public CharIterator getReverseCharIterator() {
+  public PeekableCharIterator getReverseCharIterator() {
     if (this.isArrayBacked()) {
       return new RawReverseArrayContainerCharIterator(this);
     }
@@ -590,7 +631,8 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     if (indexstart < 0) {
       indexstart = -indexstart - 1;
     }
-    int indexend = BufferUtil.unsignedBinarySearch(content, 0, cardinality, (char) (end - 1));
+    int indexend =
+        BufferUtil.unsignedBinarySearch(content, indexstart, cardinality, (char) (end - 1));
     if (indexend < 0) {
       indexend = -indexend - 1;
     } else {
@@ -637,12 +679,12 @@ public final class MappeableArrayContainer extends MappeableContainer implements
           destination.put(k + indexstart, (char) (begin + k));
         }
       }
-      BufferUtil.arraycopy(content, indexend, destination, indexstart + rangelength, cardinality
-          - indexend);
+      BufferUtil.arraycopy(
+          content, indexend, destination, indexstart + rangelength, cardinality - indexend);
       this.content = destination;
     } else {
-      BufferUtil.arraycopy(content, indexend, content, indexstart + rangelength, cardinality
-          - indexend);
+      BufferUtil.arraycopy(
+          content, indexend, content, indexstart + rangelength, cardinality - indexend);
       if (BufferUtil.isBackedBySimpleArray(content)) {
         char[] contentarray = content.array();
         for (int k = 0; k < rangelength; ++k) {
@@ -664,11 +706,15 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     if (!BufferUtil.isBackedBySimpleArray(value1.content)) {
       throw new RuntimeException("Should not happen. Internal bug.");
     }
-    value1.cardinality = BufferUtil.unsignedIntersect2by2(value1.content, value1.getCardinality(),
-        value2.content, value2.getCardinality(), value1.content.array());
+    value1.cardinality =
+        BufferUtil.unsignedIntersect2by2(
+            value1.content,
+            value1.getCardinality(),
+            value2.content,
+            value2.getCardinality(),
+            value1.content.array());
     return this;
   }
-
 
   @Override
   public MappeableContainer iand(MappeableBitmapContainer value2) {
@@ -676,17 +722,26 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     for (int k = 0; k < cardinality; ++k) {
       char v = this.content.get(k);
       this.content.put(pos, v);
-      pos += (int)value2.bitValue(v);
+      pos += (int) value2.bitValue(v);
     }
     cardinality = pos;
     return this;
   }
 
-
-  // Note it is never inplace, may wish to fix
   @Override
   public MappeableContainer iand(final MappeableRunContainer value2) {
-    return value2.and(this);
+    PeekableCharIterator it = value2.getCharIterator();
+    int removed = 0;
+    for (int i = 0; i < cardinality; i++) {
+      it.advanceIfNeeded(content.get(i));
+      if (it.peekNext() == content.get(i)) {
+        content.put(i - removed, content.get(i));
+      } else {
+        removed++;
+      }
+    }
+    cardinality -= removed;
+    return this;
   }
 
   @Override
@@ -697,11 +752,19 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     if (BufferUtil.isBackedBySimpleArray(value2.content)) {
       this.cardinality =
           org.bitlap.roaringbitmap.Util.unsignedDifference(
-              this.content.array(), this.getCardinality(),
-              value2.content.array(), value2.getCardinality(), this.content.array());
+              this.content.array(),
+              this.getCardinality(),
+              value2.content.array(),
+              value2.getCardinality(),
+              this.content.array());
     } else {
-      this.cardinality = BufferUtil.unsignedDifference(this.content, this.getCardinality(),
-          value2.content, value2.getCardinality(), this.content.array());
+      this.cardinality =
+          BufferUtil.unsignedDifference(
+              this.content,
+              this.getCardinality(),
+              value2.content,
+              value2.getCardinality(),
+              this.content.array());
     }
 
     return this;
@@ -717,15 +780,26 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     for (int k = 0; k < cardinality; ++k) {
       char v = c[k];
       c[pos] = v;
-      pos += 1 - (int)value2.bitValue(v);
+      pos += 1 - (int) value2.bitValue(v);
     }
     this.cardinality = pos;
     return this;
   }
 
   @Override
-  public MappeableContainer iandNot(final MappeableRunContainer value2) { // not inplace, revisit?
-    return andNot(value2);
+  public MappeableContainer iandNot(final MappeableRunContainer value2) {
+    PeekableCharIterator it = value2.getCharIterator();
+    int removed = 0;
+    for (int i = 0; i < cardinality; i++) {
+      it.advanceIfNeeded(content.get(i));
+      if (it.peekNext() != content.get(i)) {
+        content.put(i - removed, content.get(i));
+      } else {
+        removed++;
+      }
+    }
+    cardinality -= removed;
+    return this;
   }
 
   private void increaseCapacity() {
@@ -736,16 +810,16 @@ public final class MappeableArrayContainer extends MappeableContainer implements
   // the illegal container does not return it.
   // not thread safe!
   private void increaseCapacity(boolean allowIllegalSize) {
-    int len = this.content.limit();
-    int newCapacity = (len == 0) ? DEFAULT_INIT_SIZE
-        : len < 64 ? len * 2 : this.content.limit() < 1067 ? len * 3 / 2 : len * 5 / 4;
+    int newCapacity = calculateCapacity();
     // do not allocate more than we will ever need
     if (newCapacity > MappeableArrayContainer.DEFAULT_MAX_SIZE && !allowIllegalSize) {
       newCapacity = MappeableArrayContainer.DEFAULT_MAX_SIZE;
     }
     // if we are within 1/16th of the max., go to max right away to avoid further reallocations
-    if (newCapacity > MappeableArrayContainer.DEFAULT_MAX_SIZE
-        - MappeableArrayContainer.DEFAULT_MAX_SIZE / 16 && !allowIllegalSize) {
+    if (newCapacity
+            > MappeableArrayContainer.DEFAULT_MAX_SIZE
+                - MappeableArrayContainer.DEFAULT_MAX_SIZE / 16
+        && !allowIllegalSize) {
       newCapacity = MappeableArrayContainer.DEFAULT_MAX_SIZE;
     }
     final CharBuffer newContent = CharBuffer.allocate(newCapacity);
@@ -754,18 +828,26 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     this.content = newContent;
   }
 
-  private int calculateCapacity(int min){
+  private int calculateCapacity() {
     int len = this.content.limit();
-    int newCapacity = (len == 0) ? DEFAULT_INIT_SIZE
-        : len < 64 ? len * 2 : len < 1024 ? len * 3 / 2 : len * 5 / 4;
+    int newCapacity =
+        (len == 0)
+            ? DEFAULT_INIT_SIZE
+            : len < 64 ? len * 2 : len < 1067 ? len * 3 / 2 : len * 5 / 4;
+    return newCapacity;
+  }
+
+  private int calculateCapacity(int min) {
+    int newCapacity = calculateCapacity();
     if (newCapacity < min) {
       newCapacity = min;
     }
     if (newCapacity > MappeableArrayContainer.DEFAULT_MAX_SIZE) {
       newCapacity = MappeableArrayContainer.DEFAULT_MAX_SIZE;
     }
-    if (newCapacity > MappeableArrayContainer.DEFAULT_MAX_SIZE
-        - MappeableArrayContainer.DEFAULT_MAX_SIZE / 16) {
+    if (newCapacity
+        > MappeableArrayContainer.DEFAULT_MAX_SIZE
+            - MappeableArrayContainer.DEFAULT_MAX_SIZE / 16) {
       newCapacity = MappeableArrayContainer.DEFAULT_MAX_SIZE;
     }
     return newCapacity;
@@ -782,7 +864,7 @@ public final class MappeableArrayContainer extends MappeableContainer implements
       startIndex = -startIndex - 1;
     }
     int lastIndex =
-        BufferUtil.unsignedBinarySearch(content, 0, cardinality, (char) (lastOfRange - 1));
+        BufferUtil.unsignedBinarySearch(content, startIndex, cardinality, (char) (lastOfRange - 1));
     if (lastIndex < 0) {
       lastIndex = -lastIndex - 1 - 1;
     }
@@ -825,8 +907,8 @@ public final class MappeableArrayContainer extends MappeableContainer implements
   @Override
   public boolean intersects(MappeableArrayContainer value2) {
     MappeableArrayContainer value1 = this;
-    return BufferUtil.unsignedIntersects(value1.content, value1.getCardinality(), value2.content,
-        value2.getCardinality());
+    return BufferUtil.unsignedIntersects(
+        value1.content, value1.getCardinality(), value2.content, value2.getCardinality());
   }
 
   @Override
@@ -842,51 +924,8 @@ public final class MappeableArrayContainer extends MappeableContainer implements
   @Override
   public MappeableContainer ior(final MappeableArrayContainer value2) {
     final int totalCardinality = getCardinality() + value2.getCardinality();
-    if (totalCardinality > DEFAULT_MAX_SIZE) {// it could be a bitmap!
-      final MappeableBitmapContainer bc = new MappeableBitmapContainer();
-      if (!BufferUtil.isBackedBySimpleArray(bc.bitmap)) {
-        throw new RuntimeException("Should not happen. Internal bug.");
-      }
-      long[] bitArray = bc.bitmap.array();
-      if (BufferUtil.isBackedBySimpleArray(value2.content)) {
-        char[] sarray = value2.content.array();
-        for (int k = 0; k < value2.cardinality; ++k) {
-          char v = sarray[k];
-          final int i = (v) >>> 6;
-          bitArray[i] |= (1L << v);
-        }
-      } else {
-        for (int k = 0; k < value2.cardinality; ++k) {
-          char v2 = value2.content.get(k);
-          final int i = (v2) >>> 6;
-          bitArray[i] |= (1L << v2);
-        }
-      }
-      if (BufferUtil.isBackedBySimpleArray(content)) {
-        char[] sarray = content.array();
-        for (int k = 0; k < cardinality; ++k) {
-          char v = sarray[k];
-          final int i = (v) >>> 6;
-          bitArray[i] |= (1L << v);
-        }
-      } else {
-        for (int k = 0; k < cardinality; ++k) {
-          char v = content.get(k);
-          final int i = (v) >>> 6;
-          bitArray[i] |= (1L << v);
-        }
-      }
-      bc.cardinality = 0;
-      int len = bc.bitmap.limit();
-      for (int index = 0; index < len; ++index) {
-        bc.cardinality += Long.bitCount(bitArray[index]);
-      }
-      if (bc.cardinality <= DEFAULT_MAX_SIZE) {
-        return bc.toArrayContainer();
-      } else if (bc.isFull()) {
-        return MappeableRunContainer.full();
-      }
-      return bc;
+    if (totalCardinality > DEFAULT_MAX_SIZE) {
+      return toBitmapContainer().lazyIOR(value2).repairAfterLazy();
     }
     if (totalCardinality >= content.limit()) {
       int newCapacity = calculateCapacity(totalCardinality);
@@ -895,12 +934,24 @@ public final class MappeableArrayContainer extends MappeableContainer implements
       if (BufferUtil.isBackedBySimpleArray(content)
           && BufferUtil.isBackedBySimpleArray(value2.content)) {
         cardinality =
-            Util.unsignedUnion2by2(content.array(), 0, cardinality, value2.content.array(), 0,
-                value2.cardinality, destination.array());
+            Util.unsignedUnion2by2(
+                content.array(),
+                0,
+                cardinality,
+                value2.content.array(),
+                0,
+                value2.cardinality,
+                destination.array());
       } else {
         cardinality =
-            BufferUtil.unsignedUnion2by2(content, 0, cardinality, value2.content, 0,
-                value2.cardinality, destination.array());
+            BufferUtil.unsignedUnion2by2(
+                content,
+                0,
+                cardinality,
+                value2.content,
+                0,
+                value2.cardinality,
+                destination.array());
       }
       this.content = destination;
     } else {
@@ -909,12 +960,24 @@ public final class MappeableArrayContainer extends MappeableContainer implements
       if (BufferUtil.isBackedBySimpleArray(content)
           && BufferUtil.isBackedBySimpleArray(value2.content)) {
         cardinality =
-            Util.unsignedUnion2by2(content.array(), value2.cardinality, cardinality,
-                value2.content.array(), 0, value2.cardinality, content.array());
+            Util.unsignedUnion2by2(
+                content.array(),
+                value2.cardinality,
+                cardinality,
+                value2.content.array(),
+                0,
+                value2.cardinality,
+                content.array());
       } else {
         cardinality =
-            BufferUtil.unsignedUnion2by2(content, value2.cardinality, cardinality, value2.content,
-                0, value2.cardinality, content.array());
+            BufferUtil.unsignedUnion2by2(
+                content,
+                value2.cardinality,
+                cardinality,
+                value2.content,
+                0,
+                value2.cardinality,
+                content.array());
       }
     }
     return this;
@@ -943,14 +1006,19 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     if (indexstart < 0) {
       indexstart = -indexstart - 1;
     }
-    int indexend = BufferUtil.unsignedBinarySearch(content, 0, cardinality, (char) (end - 1));
+    int indexend =
+        BufferUtil.unsignedBinarySearch(content, indexstart, cardinality, (char) (end - 1));
     if (indexend < 0) {
       indexend = -indexend - 1;
     } else {
       indexend++;
     }
     int rangelength = indexend - indexstart;
-    BufferUtil.arraycopy(content, indexstart + rangelength, content, indexstart,
+    BufferUtil.arraycopy(
+        content,
+        indexstart + rangelength,
+        content,
+        indexstart,
         cardinality - indexstart - rangelength);
     cardinality -= rangelength;
     return this;
@@ -960,7 +1028,6 @@ public final class MappeableArrayContainer extends MappeableContainer implements
   protected boolean isArrayBacked() {
     return BufferUtil.isBackedBySimpleArray(this.content);
   }
-
 
   @Override
   public Iterator<Character> iterator() {
@@ -991,7 +1058,6 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     return this.xor(value2);
   }
 
-
   @Override
   public MappeableContainer ixor(MappeableBitmapContainer x) {
     return x.xor(this);
@@ -1011,18 +1077,21 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     }
   }
 
-
   void loadData(final MappeableBitmapContainer bitmapContainer) {
     this.cardinality = bitmapContainer.cardinality;
     if (!BufferUtil.isBackedBySimpleArray(this.content)) {
       throw new RuntimeException("Should not happen. Internal bug.");
     }
-    bitmapContainer.fillArray(content.array());
+    Util.fillArray(bitmapContainer.bitmap.array(), content.array());
   }
 
   // for use in inot range known to be nonempty
-  private void negateRange(final CharBuffer buffer, final int startIndex, final int lastIndex,
-      final int startRange, final int lastRange) {
+  private void negateRange(
+      final CharBuffer buffer,
+      final int startIndex,
+      final int lastIndex,
+      final int startRange,
+      final int lastRange) {
     // compute the negation into buffer
 
     int outPos = 0;
@@ -1073,7 +1142,7 @@ public final class MappeableArrayContainer extends MappeableContainer implements
       startIndex = -startIndex - 1;
     }
     int lastIndex =
-        BufferUtil.unsignedBinarySearch(content, 0, cardinality, (char) (lastOfRange - 1));
+        BufferUtil.unsignedBinarySearch(content, startIndex, cardinality, (char) (lastOfRange - 1));
     if (lastIndex < 0) {
       lastIndex = -lastIndex - 2;
     }
@@ -1155,73 +1224,35 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     }
   }
 
-
   @Override
   public MappeableContainer or(final MappeableArrayContainer value2) {
     final MappeableArrayContainer value1 = this;
     final int totalCardinality = value1.getCardinality() + value2.getCardinality();
-    if (totalCardinality > DEFAULT_MAX_SIZE) {// it could be a bitmap!
-      final MappeableBitmapContainer bc = new MappeableBitmapContainer();
-      if (!BufferUtil.isBackedBySimpleArray(bc.bitmap)) {
-        throw new RuntimeException("Should not happen. Internal bug.");
-      }
-      long[] bitArray = bc.bitmap.array();
-      if (BufferUtil.isBackedBySimpleArray(value2.content)) {
-        char[] sarray = value2.content.array();
-        for (int k = 0; k < value2.cardinality; ++k) {
-          char v = sarray[k];
-          final int i = (v) >>> 6;
-          bitArray[i] |= (1L << v);
-        }
-      } else {
-        for (int k = 0; k < value2.cardinality; ++k) {
-          char v2 = value2.content.get(k);
-          final int i = (v2) >>> 6;
-          bitArray[i] |= (1L << v2);
-        }
-      }
-      if (BufferUtil.isBackedBySimpleArray(this.content)) {
-        char[] sarray = this.content.array();
-        for (int k = 0; k < this.cardinality; ++k) {
-          char v = sarray[k];
-          final int i = (v) >>> 6;
-          bitArray[i] |= (1L << v);
-        }
-      } else {
-        for (int k = 0; k < this.cardinality; ++k) {
-          char v = this.content.get(k);
-          final int i = (v) >>> 6;
-          bitArray[i] |= (1L << v);
-        }
-      }
-      bc.cardinality = 0;
-      int len = bc.bitmap.limit();
-      for (int index = 0; index < len; ++index) {
-        bc.cardinality += Long.bitCount(bitArray[index]);
-      }
-      if (bc.cardinality <= DEFAULT_MAX_SIZE) {
-        return bc.toArrayContainer();
-      } else if (bc.isFull()) {
-        return MappeableRunContainer.full();
-      }
-      return bc;
+    if (totalCardinality > DEFAULT_MAX_SIZE) {
+      return toBitmapContainer().lazyIOR(value2).repairAfterLazy();
     }
     final MappeableArrayContainer answer = new MappeableArrayContainer(totalCardinality);
     if (BufferUtil.isBackedBySimpleArray(value1.content)
         && BufferUtil.isBackedBySimpleArray(value2.content)) {
       answer.cardinality =
           Util.unsignedUnion2by2(
-                  value1.content.array(), 0, value1.getCardinality(),
-                  value2.content.array(), 0, value2.getCardinality(),
-                  answer.content.array()
-          );
+              value1.content.array(),
+              0,
+              value1.getCardinality(),
+              value2.content.array(),
+              0,
+              value2.getCardinality(),
+              answer.content.array());
     } else {
       answer.cardinality =
-              BufferUtil.unsignedUnion2by2(
-                      value1.content, 0, value1.getCardinality(),
-                      value2.content, 0, value2.getCardinality(),
-                      answer.content.array()
-              );
+          BufferUtil.unsignedUnion2by2(
+              value1.content,
+              0,
+              value1.getCardinality(),
+              value2.content,
+              0,
+              value2.getCardinality(),
+              answer.content.array());
     }
     return answer;
   }
@@ -1229,63 +1260,34 @@ public final class MappeableArrayContainer extends MappeableContainer implements
   protected MappeableContainer lazyor(final MappeableArrayContainer value2) {
     final MappeableArrayContainer value1 = this;
     final int totalCardinality = value1.getCardinality() + value2.getCardinality();
-    if (totalCardinality > ARRAY_LAZY_LOWERBOUND) {// it could be a bitmap!
-      final MappeableBitmapContainer bc = new MappeableBitmapContainer();
-      if (!BufferUtil.isBackedBySimpleArray(bc.bitmap)) {
-        throw new RuntimeException("Should not happen. Internal bug.");
-      }
-      long[] bitArray = bc.bitmap.array();
-      if (BufferUtil.isBackedBySimpleArray(value2.content)) {
-        char[] sarray = value2.content.array();
-        for (int k = 0; k < value2.cardinality; ++k) {
-          char v = sarray[k];
-          final int i = (v) >>> 6;
-          bitArray[i] |= (1L << v);
-        }
-      } else {
-        for (int k = 0; k < value2.cardinality; ++k) {
-          char v2 = value2.content.get(k);
-          final int i = (v2) >>> 6;
-          bitArray[i] |= (1L << v2);
-        }
-      }
-      if (BufferUtil.isBackedBySimpleArray(this.content)) {
-        char[] sarray = this.content.array();
-        for (int k = 0; k < this.cardinality; ++k) {
-          char v = sarray[k];
-          final int i = (v) >>> 6;
-          bitArray[i] |= (1L << v);
-        }
-      } else {
-        for (int k = 0; k < this.cardinality; ++k) {
-          char v = this.content.get(k);
-          final int i = (v) >>> 6;
-          bitArray[i] |= (1L << v);
-        }
-      }
-      bc.cardinality = -1;
-      return bc;
+    if (totalCardinality > ARRAY_LAZY_LOWERBOUND) {
+      return toBitmapContainer().lazyIOR(value2);
     }
     final MappeableArrayContainer answer = new MappeableArrayContainer(totalCardinality);
     if (BufferUtil.isBackedBySimpleArray(value1.content)
         && BufferUtil.isBackedBySimpleArray(value2.content)) {
       answer.cardinality =
-              Util.unsignedUnion2by2(
-                      value1.content.array(), 0, value1.getCardinality(),
-                      value2.content.array(), 0, value2.getCardinality(),
-                      answer.content.array()
-              );
+          Util.unsignedUnion2by2(
+              value1.content.array(),
+              0,
+              value1.getCardinality(),
+              value2.content.array(),
+              0,
+              value2.getCardinality(),
+              answer.content.array());
     } else {
       answer.cardinality =
-              BufferUtil.unsignedUnion2by2(
-                      value1.content, 0, value1.getCardinality(),
-                      value2.content, 0, value2.getCardinality(),
-                      answer.content.array()
-              );
+          BufferUtil.unsignedUnion2by2(
+              value1.content,
+              0,
+              value1.getCardinality(),
+              value2.content,
+              0,
+              value2.getCardinality(),
+              answer.content.array());
     }
     return answer;
   }
-
 
   @Override
   public MappeableContainer or(MappeableBitmapContainer x) {
@@ -1347,6 +1349,10 @@ public final class MappeableArrayContainer extends MappeableContainer implements
 
   @Override
   public int rank(char lowbits) {
+    // rank(Character.MAX_VALUE) is the full cardinality (see MappeableContainer.rank javadoc).
+    if (lowbits == Character.MAX_VALUE) {
+      return cardinality;
+    }
     int answer = BufferUtil.unsignedBinarySearch(content, 0, cardinality, lowbits);
     if (answer >= 0) {
       return answer + 1;
@@ -1379,7 +1385,8 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     if (indexstart < 0) {
       indexstart = -indexstart - 1;
     }
-    int indexend = BufferUtil.unsignedBinarySearch(content, 0, cardinality, (char) (end - 1));
+    int indexend =
+        BufferUtil.unsignedBinarySearch(content, indexstart, cardinality, (char) (end - 1));
     if (indexend < 0) {
       indexend = -indexend - 1;
     } else {
@@ -1387,7 +1394,11 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     }
     int rangelength = indexend - indexstart;
     MappeableArrayContainer answer = clone();
-    BufferUtil.arraycopy(content, indexstart + rangelength, answer.content, indexstart,
+    BufferUtil.arraycopy(
+        content,
+        indexstart + rangelength,
+        answer.content,
+        indexstart,
         cardinality - indexstart - rangelength);
     answer.cardinality = cardinality - rangelength;
     return answer;
@@ -1397,7 +1408,6 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     System.arraycopy(content.array(), loc + 1, content.array(), loc, cardinality - loc - 1);
     --cardinality;
   }
-
 
   @Override
   public MappeableContainer remove(final char x) {
@@ -1417,7 +1427,6 @@ public final class MappeableArrayContainer extends MappeableContainer implements
         --cardinality;
       }
       return this;
-
     }
   }
 
@@ -1426,17 +1435,16 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     return this;
   }
 
-
   @Override
   public MappeableContainer runOptimize() {
     int numRuns = numberOfRuns();
     int sizeAsRunContainer = MappeableRunContainer.getArraySizeInBytes(numRuns);
     if (getArraySizeInBytes() > sizeAsRunContainer) {
       return new MappeableRunContainer(this, numRuns); // this could be
-                                                       // maybe faster if
-                                                       // initial
-                                                       // container is a
-                                                       // bitmap
+      // maybe faster if
+      // initial
+      // container is a
+      // bitmap
     } else {
       return this;
     }
@@ -1592,14 +1600,14 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     if (this.cardinality == 0) {
       return "{}";
     }
-    final StringBuilder sb = new StringBuilder("{}".length() + "-123456789,".length()
-        * cardinality);
+    final StringBuilder sb =
+        new StringBuilder("{}".length() + "-123456789,".length() * cardinality);
     sb.append('{');
     for (int i = 0; i < this.cardinality - 1; i++) {
-      sb.append((int)(this.content.get(i)));
+      sb.append((int) (this.content.get(i)));
       sb.append(',');
     }
-    sb.append((int)(this.content.get(this.cardinality - 1)));
+    sb.append((int) (this.content.get(this.cardinality - 1)));
     sb.append('}');
     return sb.toString();
   }
@@ -1669,61 +1677,27 @@ public final class MappeableArrayContainer extends MappeableContainer implements
   public MappeableContainer xor(final MappeableArrayContainer value2) {
     final MappeableArrayContainer value1 = this;
     final int totalCardinality = value1.getCardinality() + value2.getCardinality();
-    if (totalCardinality > DEFAULT_MAX_SIZE) {// it could be a bitmap!
-      final MappeableBitmapContainer bc = new MappeableBitmapContainer();
-      if (!BufferUtil.isBackedBySimpleArray(bc.bitmap)) {
-        throw new RuntimeException("Should not happen. Internal bug.");
-      }
-      long[] bitArray = bc.bitmap.array();
-      if (BufferUtil.isBackedBySimpleArray(value2.content)) {
-        char[] sarray = value2.content.array();
-        for (int k = 0; k < value2.cardinality; ++k) {
-          char v = sarray[k];
-          final int i = (v) >>> 6;
-          bitArray[i] ^= (1L << v);
-        }
-      } else {
-        for (int k = 0; k < value2.cardinality; ++k) {
-          char v2 = value2.content.get(k);
-          final int i = (v2) >>> 6;
-          bitArray[i] ^= (1L << v2);
-        }
-      }
-      if (BufferUtil.isBackedBySimpleArray(this.content)) {
-        char[] sarray = this.content.array();
-        for (int k = 0; k < this.cardinality; ++k) {
-          char v = sarray[k];
-          final int i = (v) >>> 6;
-          bitArray[i] ^= (1L << v);
-        }
-      } else {
-        for (int k = 0; k < this.cardinality; ++k) {
-          char v = this.content.get(k);
-          final int i = (v) >>> 6;
-          bitArray[i] ^= (1L << v);
-        }
-      }
-
-      bc.cardinality = 0;
-      int len = bc.bitmap.limit();
-      for (int index = 0; index < len; ++index) {
-        bc.cardinality += Long.bitCount(bitArray[index]);
-      }
-      if (bc.cardinality <= DEFAULT_MAX_SIZE) {
-        return bc.toArrayContainer();
-      }
-      return bc;
+    if (totalCardinality > DEFAULT_MAX_SIZE) {
+      return toBitmapContainer().ixor(value2);
     }
     final MappeableArrayContainer answer = new MappeableArrayContainer(totalCardinality);
     if (BufferUtil.isBackedBySimpleArray(value1.content)
         && BufferUtil.isBackedBySimpleArray(value2.content)) {
-      answer.cardinality = org.bitlap.roaringbitmap.Util.unsignedExclusiveUnion2by2(
-          value1.content.array(), value1.getCardinality(),
-          value2.content.array(), value2.getCardinality(),
-          answer.content.array());
+      answer.cardinality =
+          org.bitlap.roaringbitmap.Util.unsignedExclusiveUnion2by2(
+              value1.content.array(),
+              value1.getCardinality(),
+              value2.content.array(),
+              value2.getCardinality(),
+              answer.content.array());
     } else {
-      answer.cardinality = BufferUtil.unsignedExclusiveUnion2by2(value1.content,
-          value1.getCardinality(), value2.content, value2.getCardinality(), answer.content.array());
+      answer.cardinality =
+          BufferUtil.unsignedExclusiveUnion2by2(
+              value1.content,
+              value1.getCardinality(),
+              value2.content,
+              value2.getCardinality(),
+              answer.content.array());
     }
     return answer;
   }
@@ -1737,7 +1711,6 @@ public final class MappeableArrayContainer extends MappeableContainer implements
   public MappeableContainer xor(final MappeableRunContainer value2) {
     return value2.xor(this);
   }
-
 
   protected MappeableContainer xor(CharIterator it) {
     return or(it, true);
@@ -1762,11 +1735,11 @@ public final class MappeableArrayContainer extends MappeableContainer implements
   public int andCardinality(MappeableArrayContainer value2) {
     if (BufferUtil.isBackedBySimpleArray(content)
         && BufferUtil.isBackedBySimpleArray(value2.content)) {
-      return Util.unsignedLocalIntersect2by2Cardinality(content.array(), cardinality,
-          value2.content.array(), value2.getCardinality());
+      return Util.unsignedLocalIntersect2by2Cardinality(
+          content.array(), cardinality, value2.content.array(), value2.getCardinality());
     }
-    return BufferUtil.unsignedLocalIntersect2by2Cardinality(content, cardinality,
-        value2.content, value2.getCardinality());
+    return BufferUtil.unsignedLocalIntersect2by2Cardinality(
+        content, cardinality, value2.content, value2.getCardinality());
   }
 
   @Override
@@ -1789,7 +1762,7 @@ public final class MappeableArrayContainer extends MappeableContainer implements
     for (int i = 0; i < runContainer.numberOfRuns(); ++i) {
       int start = (runContainer.getValue(i));
       int length = (runContainer.getLength(i));
-      if (!contains(start, start + length)) {
+      if (!contains(start, start + length + 1)) {
         return false;
       }
     }
@@ -1802,7 +1775,7 @@ public final class MappeableArrayContainer extends MappeableContainer implements
       return false;
     }
     int i1 = 0, i2 = 0;
-    while(i1 < cardinality && i2 < arrayContainer.cardinality) {
+    while (i1 < cardinality && i2 < arrayContainer.cardinality) {
       if (content.get(i1) == arrayContainer.content.get(i2)) {
         ++i1;
         ++i2;
@@ -1822,10 +1795,10 @@ public final class MappeableArrayContainer extends MappeableContainer implements
 
   @Override
   public boolean intersects(int minimum, int supremum) {
-    if((minimum < 0) || (supremum < minimum) || (supremum > (1<<16))) {
+    if ((minimum < 0) || (supremum < minimum) || (supremum > (1 << 16))) {
       throw new RuntimeException("This should never happen (bug).");
     }
-    int pos = BufferUtil.unsignedBinarySearch(content, 0, cardinality, (char)minimum);
+    int pos = BufferUtil.unsignedBinarySearch(content, 0, cardinality, (char) minimum);
     int index = pos >= 0 ? pos : -pos - 1;
     return index < cardinality && (content.get(index)) < supremum;
   }
@@ -1833,26 +1806,21 @@ public final class MappeableArrayContainer extends MappeableContainer implements
   @Override
   public boolean contains(int minimum, int supremum) {
     int maximum = supremum - 1;
-    int start = BufferUtil.advanceUntil(content, -1, cardinality, (char)minimum);
-    int end = BufferUtil.advanceUntil(content, start - 1, cardinality, (char)maximum);
+    int start = BufferUtil.advanceUntil(content, -1, cardinality, (char) minimum);
+    int end = BufferUtil.advanceUntil(content, start - 1, cardinality, (char) maximum);
     return start < cardinality
-            && end < cardinality
-            && end - start == maximum - minimum
-            && content.get(start) == (char)minimum
-            && content.get(end) == (char)maximum;
+        && end < cardinality
+        && end - start == maximum - minimum
+        && content.get(start) == (char) minimum
+        && content.get(end) == (char) maximum;
   }
-
 }
-
 
 final class MappeableArrayContainerCharIterator implements PeekableCharIterator {
   int pos;
   private MappeableArrayContainer parent;
 
-  MappeableArrayContainerCharIterator() {
-
-  }
-
+  MappeableArrayContainerCharIterator() {}
 
   MappeableArrayContainerCharIterator(MappeableArrayContainer p) {
     wrap(p);
@@ -1868,7 +1836,7 @@ final class MappeableArrayContainerCharIterator implements PeekableCharIterator 
     try {
       return (PeekableCharIterator) super.clone();
     } catch (CloneNotSupportedException e) {
-      return null;// will not happen
+      return null; // will not happen
     }
   }
 
@@ -1882,7 +1850,6 @@ final class MappeableArrayContainerCharIterator implements PeekableCharIterator 
     return parent.content.get(pos++);
   }
 
-
   @Override
   public int nextAsInt() {
     return (parent.content.get(pos++));
@@ -1892,7 +1859,6 @@ final class MappeableArrayContainerCharIterator implements PeekableCharIterator 
   public char peekNext() {
     return parent.content.get(pos);
   }
-
 
   @Override
   public void remove() {
@@ -1904,17 +1870,12 @@ final class MappeableArrayContainerCharIterator implements PeekableCharIterator 
     parent = p;
     pos = 0;
   }
-
-
-
 }
-
 
 final class RawArrayContainerCharIterator implements PeekableCharIterator {
   int pos;
   private MappeableArrayContainer parent;
   char[] content;
-
 
   RawArrayContainerCharIterator(MappeableArrayContainer p) {
     parent = p;
@@ -1924,7 +1885,6 @@ final class RawArrayContainerCharIterator implements PeekableCharIterator {
     content = p.content.array();
     pos = 0;
   }
-
 
   @Override
   public void advanceIfNeeded(char minval) {
@@ -1936,7 +1896,7 @@ final class RawArrayContainerCharIterator implements PeekableCharIterator {
     try {
       return (PeekableCharIterator) super.clone();
     } catch (CloneNotSupportedException e) {
-      return null;// will not happen
+      return null; // will not happen
     }
   }
 
@@ -1965,15 +1925,12 @@ final class RawArrayContainerCharIterator implements PeekableCharIterator {
     parent.removeAtIndex(pos - 1);
     pos--;
   }
-
 }
 
-
-final class RawReverseArrayContainerCharIterator implements CharIterator {
+final class RawReverseArrayContainerCharIterator implements PeekableCharIterator {
   int pos;
   private MappeableArrayContainer parent;
   char[] content;
-
 
   RawReverseArrayContainerCharIterator(MappeableArrayContainer p) {
     parent = p;
@@ -1985,11 +1942,19 @@ final class RawReverseArrayContainerCharIterator implements CharIterator {
   }
 
   @Override
-  public CharIterator clone() {
+  public void advanceIfNeeded(char maxval) {
+    // reverseUntil returns 0 both when index 0 is the answer and when nothing qualifies, so
+    // index 0 has to be re-checked: if it is still above maxval, this container is exhausted.
+    int candidate = Util.reverseUntil(content, pos + 1, maxval);
+    pos = (candidate == 0 && content[0] > maxval) ? -1 : candidate;
+  }
+
+  @Override
+  public PeekableCharIterator clone() {
     try {
-      return (CharIterator) super.clone();
+      return (PeekableCharIterator) super.clone();
     } catch (CloneNotSupportedException e) {
-      return null;// will not happen
+      return null; // will not happen
     }
   }
 
@@ -1997,7 +1962,6 @@ final class RawReverseArrayContainerCharIterator implements CharIterator {
   public boolean hasNext() {
     return pos >= 0;
   }
-
 
   @Override
   public char next() {
@@ -2010,35 +1974,43 @@ final class RawReverseArrayContainerCharIterator implements CharIterator {
   }
 
   @Override
+  public char peekNext() {
+    return content[pos];
+  }
+
+  @Override
   public void remove() {
     parent.removeAtIndex(pos + 1);
     pos++;
   }
-
 }
 
-
-final class ReverseMappeableArrayContainerCharIterator implements CharIterator {
+final class ReverseMappeableArrayContainerCharIterator implements PeekableCharIterator {
 
   int pos;
 
   private MappeableArrayContainer parent;
 
-  ReverseMappeableArrayContainerCharIterator() {
-
-  }
-
+  ReverseMappeableArrayContainerCharIterator() {}
 
   ReverseMappeableArrayContainerCharIterator(MappeableArrayContainer p) {
     wrap(p);
   }
 
   @Override
-  public CharIterator clone() {
+  public void advanceIfNeeded(char maxval) {
+    // reverseUntil returns 0 both when index 0 is the answer and when nothing qualifies, so
+    // index 0 has to be re-checked: if it is still above maxval, this container is exhausted.
+    int candidate = BufferUtil.reverseUntil(parent.content, pos + 1, maxval);
+    pos = (candidate == 0 && parent.content.get(0) > maxval) ? -1 : candidate;
+  }
+
+  @Override
+  public PeekableCharIterator clone() {
     try {
-      return (CharIterator) super.clone();
+      return (PeekableCharIterator) super.clone();
     } catch (CloneNotSupportedException e) {
-      return null;// will not happen
+      return null; // will not happen
     }
   }
 
@@ -2052,10 +2024,14 @@ final class ReverseMappeableArrayContainerCharIterator implements CharIterator {
     return parent.content.get(pos--);
   }
 
-
   @Override
   public int nextAsInt() {
     return (parent.content.get(pos--));
+  }
+
+  @Override
+  public char peekNext() {
+    return parent.content.get(pos);
   }
 
   @Override
@@ -2068,5 +2044,4 @@ final class ReverseMappeableArrayContainerCharIterator implements CharIterator {
     parent = p;
     pos = parent.cardinality - 1;
   }
-
 }

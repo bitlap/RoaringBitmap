@@ -2,14 +2,20 @@ package org.bitlap.roaringbitmap.longlong;
 
 import static java.nio.ByteOrder.LITTLE_ENDIAN;
 
+import org.bitlap.roaringbitmap.Container;
+import org.bitlap.roaringbitmap.art.Art;
+import org.bitlap.roaringbitmap.art.BranchNode;
+import org.bitlap.roaringbitmap.art.ContainerIterator;
+import org.bitlap.roaringbitmap.art.Containers;
+import org.bitlap.roaringbitmap.art.KeyIterator;
+import org.bitlap.roaringbitmap.art.LeafNode;
+import org.bitlap.roaringbitmap.art.LeafNodeIterator;
+
 import java.io.DataInput;
 import java.io.DataOutput;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.NoSuchElementException;
-
-import org.bitlap.roaringbitmap.Container;
-import org.bitlap.roaringbitmap.art.*;
 
 public class HighLowContainer {
 
@@ -22,6 +28,13 @@ public class HighLowContainer {
     art = new Art();
     containers = new Containers();
   }
+  @Override
+  public HighLowContainer clone() {
+    HighLowContainer cloned = new HighLowContainer();
+    cloned.art = this.art.clone();
+    cloned.containers = this.containers.clone();
+    return cloned;
+  }
 
   public Container getContainer(long containerIdx) {
     return containers.getContainer(containerIdx);
@@ -33,6 +46,20 @@ public class HighLowContainer {
    * @return the container with the container index
    */
   public ContainerWithIndex searchContainer(byte[] highPart) {
+    long containerIdx = art.findByKey(highPart);
+    if (containerIdx < 0) {
+      return null;
+    } else {
+      Container container = containers.getContainer(containerIdx);
+      return new ContainerWithIndex(container, containerIdx);
+    }
+  }
+  /**
+   * search the container by the given 48 bit high part key
+   * @param highPart the 48 bit key array
+   * @return the container with the container index
+   */
+  public ContainerWithIndex searchContainer(long highPart) {
     long containerIdx = art.findByKey(highPart);
     if (containerIdx < 0) {
       return null;
@@ -58,7 +85,7 @@ public class HighLowContainer {
    */
   public void remove(byte[] highPart) {
     long containerIdx = art.remove(highPart);
-    if (containerIdx != Node.ILLEGAL_IDX) {
+    if (containerIdx != BranchNode.ILLEGAL_IDX) {
       containers.remove(containerIdx);
     }
   }
@@ -109,7 +136,7 @@ public class HighLowContainer {
   }
 
   private void assertNonEmpty() {
-    if(isEmpty()) {
+    if (isEmpty()) {
       throw new NoSuchElementException("Empty " + this.getClass().getSimpleName());
     }
   }
@@ -130,7 +157,6 @@ public class HighLowContainer {
     return LongUtils.toLong(high, low);
   }
 
-
   /**
    * Gets the last value in the array
    * @return the last value in the array
@@ -148,15 +174,63 @@ public class HighLowContainer {
   }
 
   /**
+   * Validate the content. Useful after deserialization.
+   *
+   * It checks that the tree of keys is well formed (see {@link Art#validate(Containers)}), that
+   * the keys and the containers correspond one to one, and that each container is consistent with
+   * its type.
+   *
+   * @return true if the content is valid
+   */
+  public boolean validate() {
+    if (!art.validate(containers)) {
+      return false;
+    }
+    ContainerIterator containerIterator = containers.iterator();
+    while (containerIterator.hasNext()) {
+      if (!containerIterator.next().validate()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Compares two unsigned byte arrays for order.
+   * Result is a negative integer, zero, or a positive integer
+   * as the first array is less than, equal to, or greater than the second.
+   * @return result of comparing
+   */
+  public static int compareUnsigned(byte[] a, byte[] b) {
+    if (a == null) {
+      return b == null ? 0 : 1;
+    }
+    if (b == null) {
+      return -1;
+    }
+    for (int i = 0; i < Math.min(a.length, b.length); i++) {
+      int aVal = a[i] & 0xff;
+      int bVal = b[i] & 0xff;
+      if (aVal != bVal) {
+        return Integer.compare(aVal, bVal);
+      }
+    }
+    return Integer.compare(a.length, b.length);
+  }
+
+  /**
    * serialize into the ByteBuffer in little endian
    * @param buffer the ByteBuffer should be large enough to hold the data
    * @throws IOException indicate exception happened
    */
   public void serialize(ByteBuffer buffer) throws IOException {
-    ByteBuffer byteBuffer = buffer.order() == LITTLE_ENDIAN ? buffer
-        : buffer.slice().order(LITTLE_ENDIAN);
+    ByteBuffer byteBuffer =
+        buffer.order() == LITTLE_ENDIAN ? buffer : buffer.slice().order(LITTLE_ENDIAN);
     if (art.isEmpty()) {
       byteBuffer.put(EMPTY_TAG);
+      if (byteBuffer != buffer) {
+        buffer.position(buffer.position() + byteBuffer.position());
+      }
       return;
     } else {
       byteBuffer.put(NOT_EMPTY_TAG);
@@ -174,8 +248,8 @@ public class HighLowContainer {
    * @throws IOException indicate exception happened
    */
   public void deserialize(ByteBuffer buffer) throws IOException {
-    ByteBuffer byteBuffer = buffer.order() == LITTLE_ENDIAN ? buffer
-        : buffer.slice().order(LITTLE_ENDIAN);
+    ByteBuffer byteBuffer =
+        buffer.order() == LITTLE_ENDIAN ? buffer : buffer.slice().order(LITTLE_ENDIAN);
     clear();
     byte emptyTag = byteBuffer.get();
     if (emptyTag == EMPTY_TAG) {

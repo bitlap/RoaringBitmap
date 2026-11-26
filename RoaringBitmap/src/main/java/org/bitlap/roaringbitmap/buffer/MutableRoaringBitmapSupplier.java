@@ -9,7 +9,7 @@ import org.bitlap.roaringbitmap.BitmapDataProviderSupplier;
 /**
  * A {@link BitmapDataProviderSupplier} providing {@link MutableRoaringBitmap} as
  * {@link BitmapDataProvider}
- * 
+ *
  * @author Benoit Lacelle
  *
  */
@@ -19,5 +19,4 @@ public class MutableRoaringBitmapSupplier implements BitmapDataProviderSupplier 
   public BitmapDataProvider newEmpty() {
     return new MutableRoaringBitmap();
   }
-
 }

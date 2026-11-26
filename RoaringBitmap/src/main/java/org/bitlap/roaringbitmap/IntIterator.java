@@ -13,7 +13,7 @@ package org.bitlap.roaringbitmap;
 public interface IntIterator extends Cloneable {
   /**
    * Creates a copy of the iterator.
-   * 
+   *
    * @return a clone of the current iterator
    */
   IntIterator clone();
@@ -27,5 +27,4 @@ public interface IntIterator extends Cloneable {
    * @return next integer value
    */
   int next();
-
 }

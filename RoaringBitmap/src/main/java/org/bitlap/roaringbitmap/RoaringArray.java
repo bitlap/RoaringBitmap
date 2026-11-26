@@ -4,16 +4,19 @@
 
 package org.bitlap.roaringbitmap;
 
+import static java.nio.ByteOrder.LITTLE_ENDIAN;
 
-import java.io.*;
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.Externalizable;
+import java.io.IOException;
+import java.io.ObjectInput;
+import java.io.ObjectOutput;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.LongBuffer;
 import java.util.Arrays;
 import java.util.NoSuchElementException;
-
-import static java.nio.ByteOrder.LITTLE_ENDIAN;
-
 
 /**
  * Specialized array to store the containers used by a RoaringBitmap. This is not meant to be used
@@ -30,37 +33,20 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
 
   static final int INITIAL_CAPACITY = 4;
 
-
   char[] keys = null;
 
   Container[] values = null;
 
   int size = 0;
 
-  /**
-   * create RoaringArray with initial capacity
-   */
   public RoaringArray() {
     this(INITIAL_CAPACITY);
   }
 
-  /**
-   * create RoaringArray
-   *
-   * @param initialCapacity initialCapacity
-   */
   public RoaringArray(int initialCapacity) {
     this(new char[initialCapacity], new Container[initialCapacity], 0);
   }
 
-
-  /**
-   * create RoaringArray
-   *
-   * @param keys keys
-   * @param values values
-   * @param size size
-   */
   public RoaringArray(char[] keys, Container[] values, int size) {
     this.keys = keys;
     this.values = values;
@@ -95,8 +81,7 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
     int spansize = 1; // could set larger
     // bootstrap an upper limit
 
-    while (lower + spansize < size
-        && (keys[lower + spansize]) < x) {
+    while (lower + spansize < size && (keys[lower + spansize]) < x) {
       spansize *= 2; // hoping for compiler will reduce to shift
     }
     int upper = (lower + spansize < size) ? lower + spansize : size - 1;
@@ -107,8 +92,8 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
       return upper;
     }
 
-    if (keys[upper] < x) {// means array has no item key >=
-                                                                  // x
+    if (keys[upper] < x) { // means array has no item key >=
+      // x
       return size;
     }
 
@@ -133,8 +118,7 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
   @Override
   public void append(char key, Container value) {
     if (size > 0 && key < keys[size - 1]) {
-      throw new IllegalArgumentException("append only: "
-              + (key) + " < " + (keys[size - 1]));
+      throw new IllegalArgumentException("append only: " + (key) + " < " + (keys[size - 1]));
     }
     extendArray(1);
     keys[size] = key;
@@ -142,14 +126,8 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
     size++;
   }
 
-  /**
-   * append a roaringArray
-   *
-   * @param roaringArray roaringArray
-   */
   public void append(RoaringArray roaringArray) {
-    assert size == 0 || roaringArray.size == 0
-            || keys[size - 1] < roaringArray.keys[0];
+    assert size == 0 || roaringArray.size == 0 || keys[size - 1] < roaringArray.keys[0];
     if (roaringArray.size != 0 && size != 0) {
       keys = Arrays.copyOf(keys, size + roaringArray.size);
       values = Arrays.copyOf(values, size + roaringArray.size);
@@ -232,8 +210,6 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
     }
   }
 
-
-
   /**
    * Append the values from another array, no copy is made (use with care)
    *
@@ -250,17 +226,14 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
     }
   }
 
-
   private int binarySearch(int begin, int end, char key) {
     return Util.unsignedBinarySearch(keys, begin, end, key);
   }
 
-  /**
-   * clear
-   */
   public void clear() {
-    this.keys = null;
-    this.values = null;
+    // empty arrays rather than null: the array stays usable if a deserialization fails
+    this.keys = new char[0];
+    this.values = new Container[0];
     this.size = 0;
   }
 
@@ -311,17 +284,18 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
     if ((cookie & 0xFFFF) != SERIAL_COOKIE && cookie != SERIAL_COOKIE_NO_RUNCONTAINER) {
       throw new InvalidRoaringFormat("I failed to find a valid cookie.");
     }
-    this.size = ((cookie & 0xFFFF) == SERIAL_COOKIE) ? (cookie >>> 16) + 1
-        : Integer.reverseBytes(in.readInt());
+    final int size =
+        ((cookie & 0xFFFF) == SERIAL_COOKIE)
+            ? (cookie >>> 16) + 1
+            : Integer.reverseBytes(in.readInt());
     // logically we cannot have more than (1<<16) containers.
-    if(this.size > (1<<16)) {
+    if (size < 0 || size > (1 << 16)) {
       throw new InvalidRoaringFormat("Size too large");
     }
-    if ((this.keys == null) || (this.keys.length < this.size)) {
-      this.keys = new char[this.size];
-      this.values = new Container[this.size];
+    if ((this.keys == null) || (this.keys.length < size)) {
+      this.keys = new char[size];
+      this.values = new Container[size];
     }
-
 
     byte[] bitmapOfRunContainers = null;
     boolean hasrun = (cookie & 0xFFFF) == SERIAL_COOKIE;
@@ -330,10 +304,10 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
       in.readFully(bitmapOfRunContainers);
     }
 
-    final char[] keys = new char[this.size];
-    final int[] cardinalities = new int[this.size];
-    final boolean[] isBitmap = new boolean[this.size];
-    for (int k = 0; k < this.size; ++k) {
+    final char[] keys = new char[size];
+    final int[] cardinalities = new int[size];
+    final boolean[] isBitmap = new boolean[size];
+    for (int k = 0; k < size; ++k) {
       keys[k] = Character.reverseBytes(in.readChar());
       cardinalities[k] = 1 + (0xFFFF & Character.reverseBytes(in.readChar()));
 
@@ -342,12 +316,12 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
         isBitmap[k] = false;
       }
     }
-    if ((!hasrun) || (this.size >= NO_OFFSET_THRESHOLD)) {
+    if ((!hasrun) || (size >= NO_OFFSET_THRESHOLD)) {
       // skipping the offsets
-      in.skipBytes(this.size * 4);
+      Util.skipFully(in, size * 4);
     }
     // Reading the containers
-    for (int k = 0; k < this.size; ++k) {
+    for (int k = 0; k < size; ++k) {
       Container val;
       if (isBitmap[k]) {
         final long[] bitmapArray = new long[BitmapContainer.MAX_CAPACITY / 64];
@@ -376,6 +350,9 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
       this.keys[k] = keys[k];
       this.values[k] = val;
     }
+    // the size is only set once all containers have been read: a failed
+    // deserialization leaves an empty bitmap
+    this.size = size;
   }
 
   /**
@@ -399,24 +376,25 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
       throw new IllegalArgumentException(
           "We need a buffer with a length multiple of 8. was length=" + buffer.length);
     }
-    
+
     this.clear();
     // little endian
     final int cookie = Integer.reverseBytes(in.readInt());
     if ((cookie & 0xFFFF) != SERIAL_COOKIE && cookie != SERIAL_COOKIE_NO_RUNCONTAINER) {
       throw new InvalidRoaringFormat("I failed to find a valid cookie.");
     }
-    this.size = ((cookie & 0xFFFF) == SERIAL_COOKIE) ? (cookie >>> 16) + 1
-        : Integer.reverseBytes(in.readInt());
+    final int size =
+        ((cookie & 0xFFFF) == SERIAL_COOKIE)
+            ? (cookie >>> 16) + 1
+            : Integer.reverseBytes(in.readInt());
     // logically we cannot have more than (1<<16) containers.
-    if(this.size > (1<<16)) {
+    if (size < 0 || size > (1 << 16)) {
       throw new InvalidRoaringFormat("Size too large");
     }
-    if ((this.keys == null) || (this.keys.length < this.size)) {
-      this.keys = new char[this.size];
-      this.values = new Container[this.size];
+    if ((this.keys == null) || (this.keys.length < size)) {
+      this.keys = new char[size];
+      this.values = new Container[size];
     }
-
 
     byte[] bitmapOfRunContainers = null;
     boolean hasrun = (cookie & 0xFFFF) == SERIAL_COOKIE;
@@ -425,10 +403,10 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
       in.readFully(bitmapOfRunContainers);
     }
 
-    final char[] keys = new char[this.size];
-    final int[] cardinalities = new int[this.size];
-    final boolean[] isBitmap = new boolean[this.size];
-    for (int k = 0; k < this.size; ++k) {
+    final char[] keys = new char[size];
+    final int[] cardinalities = new int[size];
+    final boolean[] isBitmap = new boolean[size];
+    for (int k = 0; k < size; ++k) {
       keys[k] = Character.reverseBytes(in.readChar());
       cardinalities[k] = 1 + (0xFFFF & Character.reverseBytes(in.readChar()));
 
@@ -437,49 +415,49 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
         isBitmap[k] = false;
       }
     }
-    if ((!hasrun) || (this.size >= NO_OFFSET_THRESHOLD)) {
+    if ((!hasrun) || (size >= NO_OFFSET_THRESHOLD)) {
       // skipping the offsets
-      in.skipBytes(this.size * 4);
+      Util.skipFully(in, size * 4);
     }
 
     // Reading the containers
-    for (int k = 0; k < this.size; ++k) {
+    for (int k = 0; k < size; ++k) {
       Container val;
       if (isBitmap[k]) {
         final long[] bitmapArray = new long[BitmapContainer.MAX_CAPACITY / 64];
-        
+
         if (buffer == null) {
           // a buffer to load a Container in a single .readFully
           // We initialize it with the length of a BitmapContainer
           buffer = new byte[(BitmapContainer.MAX_CAPACITY / 64) * 8];
         }
-        
+
         if (buffer.length < (BitmapContainer.MAX_CAPACITY / 64) * 8) {
           // We have been provided a rather small buffer
-          
-          for (int iBlock = 0 ; iBlock <= 8 * bitmapArray.length / buffer.length ; iBlock++) {
+
+          for (int iBlock = 0; iBlock <= 8 * bitmapArray.length / buffer.length; iBlock++) {
             int start = buffer.length * iBlock;
-            int end = Math.min(buffer.length * (iBlock +1 ), 8 * bitmapArray.length);
-            
+            int end = Math.min(buffer.length * (iBlock + 1), 8 * bitmapArray.length);
+
             in.readFully(buffer, 0, end - start);
-            
+
             // little endian
             ByteBuffer asByteBuffer = ByteBuffer.wrap(buffer);
             asByteBuffer.order(LITTLE_ENDIAN);
-            
+
             LongBuffer asLongBuffer = asByteBuffer.asLongBuffer();
             asLongBuffer.rewind();
             asLongBuffer.get(bitmapArray, start / 8, (end - start) / 8);
           }
-          
+
         } else {
           // Read the whole bitmapContainer in a single pass
           in.readFully(buffer, 0, bitmapArray.length * 8);
-          
+
           // little endian
           ByteBuffer asByteBuffer = ByteBuffer.wrap(buffer);
           asByteBuffer.order(LITTLE_ENDIAN);
-          
+
           LongBuffer asLongBuffer = asByteBuffer.asLongBuffer();
           asLongBuffer.rewind();
           asLongBuffer.get(bitmapArray);
@@ -490,35 +468,35 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
         // cf RunContainer.writeArray()
         int nbrruns = (Character.reverseBytes(in.readChar()));
         final char[] lengthsAndValues = new char[2 * nbrruns];
-        
+
         if (buffer == null && lengthsAndValues.length > (BitmapContainer.MAX_CAPACITY / 64) * 8) {
           // a buffer to load a Container in a single .readFully
           // We initialize it with the length of a BitmapContainer
           buffer = new byte[(BitmapContainer.MAX_CAPACITY / 64) * 8];
         }
-        
+
         if (buffer == null) {
           // The RunContainer is small: skip the buffer allocation
           for (int j = 0; j < lengthsAndValues.length; ++j) {
             lengthsAndValues[j] = Character.reverseBytes(in.readChar());
           }
         } else {
-          for (int iBlock = 0 ; iBlock <= 2 * lengthsAndValues.length / buffer.length ; iBlock++) {
+          for (int iBlock = 0; iBlock <= 2 * lengthsAndValues.length / buffer.length; iBlock++) {
             int start = buffer.length * iBlock;
-            int end = Math.min(buffer.length * (iBlock +1 ), 2 * lengthsAndValues.length);
-            
+            int end = Math.min(buffer.length * (iBlock + 1), 2 * lengthsAndValues.length);
+
             in.readFully(buffer, 0, end - start);
 
             // little endian
             ByteBuffer asByteBuffer = ByteBuffer.wrap(buffer);
             asByteBuffer.order(LITTLE_ENDIAN);
-            
+
             CharBuffer asCharBuffer = asByteBuffer.asCharBuffer();
             asCharBuffer.rewind();
             asCharBuffer.get(lengthsAndValues, start / 2, (end - start) / 2);
           }
         }
-        
+
         val = new RunContainer(lengthsAndValues, nbrruns);
       } else {
         final char[] charArray = new char[cardinalities[k]];
@@ -528,48 +506,51 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
           // We initialize it with the length of a BitmapContainer
           buffer = new byte[(BitmapContainer.MAX_CAPACITY / 64) * 8];
         }
-        
+
         if (buffer == null) {
           // The ArrayContainer is small: skip the buffer allocation
           for (int j = 0; j < charArray.length; ++j) {
             charArray[j] = Character.reverseBytes(in.readChar());
           }
         } else {
-          for (int iBlock = 0 ; iBlock <= 2 * charArray.length / buffer.length ; iBlock++) {
+          for (int iBlock = 0; iBlock <= 2 * charArray.length / buffer.length; iBlock++) {
             int start = buffer.length * iBlock;
-            int end = Math.min(buffer.length * (iBlock +1 ) , 2 * charArray.length);
-            
+            int end = Math.min(buffer.length * (iBlock + 1), 2 * charArray.length);
+
             in.readFully(buffer, 0, end - start);
 
             // little endian
             ByteBuffer asByteBuffer = ByteBuffer.wrap(buffer);
             asByteBuffer.order(LITTLE_ENDIAN);
-            
+
             CharBuffer asCharBuffer = asByteBuffer.asCharBuffer();
             asCharBuffer.rewind();
             asCharBuffer.get(charArray, start / 2, (end - start) / 2);
           }
         }
-        
+
         val = new ArrayContainer(charArray);
       }
       this.keys[k] = keys[k];
       this.values[k] = val;
     }
+    // the size is only set once all containers have been read: a failed
+    // deserialization leaves an empty bitmap
+    this.size = size;
   }
-  
+
   /**
    * Deserialize (retrieve) this bitmap. See format specification at
    * https://github.com/RoaringBitmap/RoaringFormatSpec
    *
    * The current bitmap is overwritten.
-   * 
+   *
    * It is not necessary that limit() on the input ByteBuffer indicates the end of the serialized
    * data.
-   * 
+   *
    * After loading this RoaringBitmap, you can advance to the rest of the data (if there
    * is more) by setting bbf.position(bbf.position() + bitmap.serializedSizeInBytes());
-   * 
+   *
    * Note that the input ByteBuffer is effectively copied (with the slice operation) so you should
    * expect the provided ByteBuffer position/mark/limit/order to remain unchanged.
    *
@@ -577,7 +558,7 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
    */
   public void deserialize(ByteBuffer bbf) {
     this.clear();
-    
+
     // slice not to mutate the input ByteBuffer
     ByteBuffer buffer = bbf.slice();
     buffer.order(LITTLE_ENDIAN);
@@ -586,20 +567,19 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
       throw new InvalidRoaringFormat("I failed to find one of the right cookies. " + cookie);
     }
     boolean hasRunContainers = (cookie & 0xFFFF) == SERIAL_COOKIE;
-    this.size = hasRunContainers ? (cookie >>> 16) + 1 : buffer.getInt();
+    final int size = hasRunContainers ? (cookie >>> 16) + 1 : buffer.getInt();
     // TODO For now, we consider the limit is already set by the caller
     // int theLimit = size > 0 ? computeSerializedSizeInBytes() : headerSize(hasRunContainers);
     // buffer.limit(theLimit);
-    
+
     // logically we cannot have more than (1<<16) containers.
-    if(this.size > (1<<16)) {
+    if (size < 0 || size > (1 << 16)) {
       throw new InvalidRoaringFormat("Size too large");
     }
-    if ((this.keys == null) || (this.keys.length < this.size)) {
-      this.keys = new char[this.size];
-      this.values = new Container[this.size];
+    if ((this.keys == null) || (this.keys.length < size)) {
+      this.keys = new char[size];
+      this.values = new Container[size];
     }
-
 
     byte[] bitmapOfRunContainers = null;
     boolean hasrun = (cookie & 0xFFFF) == SERIAL_COOKIE;
@@ -608,10 +588,10 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
       buffer.get(bitmapOfRunContainers);
     }
 
-    final char[] keys = new char[this.size];
-    final int[] cardinalities = new int[this.size];
-    final boolean[] isBitmap = new boolean[this.size];
-    for (int k = 0; k < this.size; ++k) {
+    final char[] keys = new char[size];
+    final int[] cardinalities = new int[size];
+    final boolean[] isBitmap = new boolean[size];
+    for (int k = 0; k < size; ++k) {
       keys[k] = buffer.getChar();
       cardinalities[k] = 1 + (0xFFFF & buffer.getChar());
 
@@ -620,20 +600,20 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
         isBitmap[k] = false;
       }
     }
-    if ((!hasrun) || (this.size >= NO_OFFSET_THRESHOLD)) {
+    if ((!hasrun) || (size >= NO_OFFSET_THRESHOLD)) {
       // skipping the offsets
-      buffer.position(buffer.position() + this.size * 4);
+      buffer.position(buffer.position() + size * 4);
     }
 
     // Reading the containers
-    for (int k = 0; k < this.size; ++k) {
+    for (int k = 0; k < size; ++k) {
       Container val;
       if (isBitmap[k]) {
         final long[] bitmapArray = new long[BitmapContainer.MAX_CAPACITY / 64];
-        
+
         buffer.asLongBuffer().get(bitmapArray);
         buffer.position(buffer.position() + bitmapArray.length * 8);
-        
+
         val = new BitmapContainer(bitmapArray, cardinalities[k]);
       } else if (bitmapOfRunContainers != null
           && ((bitmapOfRunContainers[k / 8] & (1 << (k % 8))) != 0)) {
@@ -643,23 +623,24 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
 
         buffer.asCharBuffer().get(lengthsAndValues);
         buffer.position(buffer.position() + lengthsAndValues.length * 2);
-        
+
         val = new RunContainer(lengthsAndValues, nbrruns);
       } else {
         final char[] charArray = new char[cardinalities[k]];
-        
 
         buffer.asCharBuffer().get(charArray);
         buffer.position(buffer.position() + charArray.length * 2);
-        
+
         val = new ArrayContainer(charArray);
       }
       this.keys[k] = keys[k];
       this.values[k] = val;
     }
+    // the size is only set once all containers have been read: a failed
+    // deserialization leaves an empty bitmap
+    this.size = size;
   }
 
-  
   @Override
   public boolean equals(Object o) {
     if (o instanceof RoaringArray) {
@@ -695,17 +676,11 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
   }
 
   /**
-   * involves a binary search
-   *
-   * @param x x
-   * @return container
+   * Returns the container for the given key, or null if the key is absent.
    */
-  public Container getContainer(char x) {
-    int i = getContainerIndex(x);
-    if (i < 0) {
-      return null;
-    }
-    return this.values[i];
+  public Container getContainer(char key) {
+    int index = getContainerIndex(key);
+    return index < 0 ? null : getContainerAtIndex(index);
   }
 
   public int getContainerIndex(char x) {
@@ -726,10 +701,10 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
   }
 
   /**
-  * Create a ContainerPointer for this RoaringArray
-  * @param startIndex starting index in the container list
-  * @return a ContainerPointer
-  */
+   * Create a ContainerPointer for this RoaringArray
+   * @param startIndex starting index in the container list
+   * @return a ContainerPointer
+   */
   public ContainerPointer getContainerPointer(final int startIndex) {
     return new ContainerPointer() {
       int k = startIndex;
@@ -737,7 +712,6 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
       @Override
       public void advance() {
         ++k;
-
       }
 
       @Override
@@ -745,7 +719,7 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
         try {
           return (ContainerPointer) super.clone();
         } catch (CloneNotSupportedException e) {
-          return null;// will not happen
+          return null; // will not happen
         }
       }
 
@@ -770,7 +744,6 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
         return RoaringArray.this.values[k];
       }
 
-
       @Override
       public boolean isBitmapContainer() {
         return getContainer() instanceof BitmapContainer;
@@ -781,11 +754,9 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
         return getContainer() instanceof RunContainer;
       }
 
-
       @Override
       public char key() {
         return RoaringArray.this.keys[k];
-
       }
     };
   }
@@ -800,12 +771,6 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
     return this.binarySearch(0, size, x);
   }
 
-  /**
-   * getKeyAtIndex
-   *
-   * @param i i
-   * @return char
-   */
   public char getKeyAtIndex(int i) {
     return this.keys[i];
   }
@@ -820,10 +785,25 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
   }
 
   /**
-   * hasRunContainer
-   *
-   * @return boolean
+   * Validate the RoaringArray. This is useful for checking a recently
+   * deserialized RoaringArray.
+   * @return true if the RoaringArray is valid
    */
+  public boolean validate() {
+    for (int k = 0; k < size; ++k) {
+      if (k > 0 && keys[k - 1] >= keys[k]) {
+        return false;
+      }
+      if (values[k] == null) {
+        return false;
+      }
+      if (!values[k].validate()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   public boolean hasRunContainer() {
     for (int k = 0; k < size; ++k) {
       Container ck = values[k];
@@ -834,22 +814,16 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
     return false;
   }
 
-  /**
-   * headerSize
-   *
-   * @return int
-   */
   public int headerSize() {
     if (hasRunContainer()) {
-      if (size < NO_OFFSET_THRESHOLD) {// for small bitmaps, we omit the offsets
+      if (size < NO_OFFSET_THRESHOLD) { // for small bitmaps, we omit the offsets
         return 4 + (size + 7) / 8 + 4 * size;
       }
-      return 4 + (size + 7) / 8 + 8 * size;// - 4 because we pack the size with the cookie
+      return 4 + (size + 7) / 8 + 8 * size; // - 4 because we pack the size with the cookie
     } else {
       return 4 + 4 + 8 * size;
     }
   }
-
 
   // insert a new key, it is assumed that it does not exist
   void insertNewKeyValueAt(int i, char key, Container value) {
@@ -872,6 +846,98 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
     System.arraycopy(values, i + 1, values, i, size - i - 1);
     values[size - 1] = null;
     size--;
+  }
+
+  static final int MERGE_OR = 0;
+  static final int MERGE_XOR = 1;
+  static final int MERGE_LAZY_OR = 2;
+
+  /**
+   * Finishes an in-place union/xor/lazy-union ({@code op}) once the receiver's structure must
+   * change, merging both suffixes into fresh arrays in one pass. Avoids the per-key insert/remove
+   * shift, which is quadratic when keys are interleaved.
+   *
+   * <p>{@code [0, dst)} is already final and copied over. {@code left}/{@code right} are the
+   * receiver/source scan positions. For a union {@code dst == left}; xor may pass
+   * {@code dst < left} to drop an emptied container. Source-only containers are cloned.
+   */
+  void mergeBulk(RoaringArray other, int dst, int left, int right, int op) {
+    final int length1 = this.size;
+    final int length2 = other.size;
+
+    // exact result size for union, tight upper bound for xor
+    int distinct = 0;
+    int l = left;
+    int r = right;
+    while (l < length1 && r < length2) {
+      char k1 = this.keys[l];
+      char k2 = other.keys[r];
+      if (k1 < k2) {
+        l++;
+      } else if (k1 > k2) {
+        r++;
+      } else {
+        l++;
+        r++;
+      }
+      distinct++;
+    }
+    distinct += (length1 - l) + (length2 - r);
+    final int total = dst + distinct;
+
+    char[] newKeys = new char[total];
+    Container[] newValues = new Container[total];
+    System.arraycopy(this.keys, 0, newKeys, 0, dst);
+    System.arraycopy(this.values, 0, newValues, 0, dst);
+    int pos = dst;
+
+    while (left < length1 && right < length2) {
+      char k1 = this.keys[left];
+      char k2 = other.keys[right];
+      if (k1 < k2) {
+        newKeys[pos] = k1;
+        newValues[pos] = this.values[left];
+        pos++;
+        left++;
+      } else if (k1 > k2) {
+        newKeys[pos] = k2;
+        newValues[pos] = other.values[right].clone();
+        pos++;
+        right++;
+      } else {
+        Container c;
+        if (op == MERGE_XOR) {
+          c = this.values[left].ixor(other.values[right]);
+        } else if (op == MERGE_LAZY_OR) {
+          c = this.values[left].toBitmapContainer().lazyIOR(other.values[right]);
+        } else {
+          c = this.values[left].ior(other.values[right]);
+        }
+        if (op != MERGE_XOR || !c.isEmpty()) {
+          newKeys[pos] = k1;
+          newValues[pos] = c;
+          pos++;
+        }
+        left++;
+        right++;
+      }
+    }
+    while (left < length1) {
+      newKeys[pos] = this.keys[left];
+      newValues[pos] = this.values[left];
+      pos++;
+      left++;
+    }
+    while (right < length2) {
+      newKeys[pos] = other.keys[right];
+      newValues[pos] = other.values[right].clone();
+      pos++;
+      right++;
+    }
+
+    this.keys = newKeys;
+    this.values = newValues;
+    this.size = pos;
   }
 
   void removeIndexRange(int begin, int end) {
@@ -898,8 +964,6 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
     Arrays.fill(this.values, newLength, this.size, null);
     this.size = newLength;
   }
-
-
 
   /**
    * Serialize.
@@ -968,7 +1032,7 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
             runMarker |= (1 << j);
           }
         }
-        buf.put((byte)runMarker);
+        buf.put((byte) runMarker);
       }
       int runMarkersLength = buf.position() - offset;
       if (this.size < NO_OFFSET_THRESHOLD) {
@@ -1027,8 +1091,8 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
   }
 
   /**
-   * Gets the first value in the array
-   * @return the first value in the array
+   * Gets the smallest unsigned (first) integer in the array.
+   * @return the smallest unsigned (first) integer in the array
    * @throws NoSuchElementException if empty
    */
   public int first() {
@@ -1039,8 +1103,8 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
   }
 
   /**
-   * Gets the last value in the array
-   * @return the last value in the array
+   * Gets the largest unsigned (last) integer in the array.
+   * @return the largest unsigned (last) integer in the array
    * @throws NoSuchElementException if empty
    */
   public int last() {
@@ -1050,8 +1114,40 @@ public final class RoaringArray implements Cloneable, Externalizable, Appendable
     return lastKey << 16 | container.last();
   }
 
+  /**
+   * Gets the smallest signed integer in the array.
+   * @return the smallest signed integer in the array
+   * @throws NoSuchElementException if empty
+   */
+  public int firstSigned() {
+    assertNonEmpty();
+    int index = advanceUntil((char) (1 << 15), -1);
+    if (index == size) { // no negatives
+      index = 0;
+    }
+    char key = keys[index];
+    Container container = values[index];
+    return key << 16 | container.first();
+  }
+
+  /**
+   * Gets the largest signed integer in the array.
+   * @return the largest signed integer in the array
+   * @throws NoSuchElementException if empty
+   */
+  public int lastSigned() {
+    assertNonEmpty();
+    int index = advanceUntil((char) (1 << 15), -1) - 1;
+    if (index == -1) { // no positives
+      index += size;
+    }
+    char key = keys[index];
+    Container container = values[index];
+    return key << 16 | container.last();
+  }
+
   private void assertNonEmpty() {
-    if(size == 0) {
+    if (size == 0) {
       throw new NoSuchElementException("Empty RoaringArray");
     }
   }

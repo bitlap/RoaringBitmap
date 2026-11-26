@@ -1,19 +1,33 @@
 package org.bitlap.roaringbitmap.art;
 
+import org.bitlap.roaringbitmap.longlong.IntegerUtil;
+import org.bitlap.roaringbitmap.longlong.LongUtils;
+
 import java.io.DataInput;
 import java.io.DataOutput;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import org.bitlap.roaringbitmap.longlong.IntegerUtil;
-import org.bitlap.roaringbitmap.longlong.LongUtils;
 
-public class Node4 extends Node {
+public class Node4 extends BranchNode {
 
   int key = 0;
   Node[] children = new Node[4];
 
   public Node4(int compressedPrefixSize) {
-    super(NodeType.NODE4, compressedPrefixSize);
+    super(compressedPrefixSize);
+  }
+
+  @Override
+  protected Node4 clone() {
+    Node4 clone = new Node4(this.prefixLength());
+    clone.key = this.key;
+    postClone(clone, this.children, clone.children);
+    return clone;
+  }
+
+  @Override
+  protected NodeType nodeType() {
+    return NodeType.NODE4;
   }
 
   @Override
@@ -31,7 +45,7 @@ public class Node4 extends Node {
   @Override
   public SearchResult getNearestChildPos(byte k) {
     byte[] firstBytes = IntegerUtil.toBDBytes(key);
-    return Node.binarySearchWithResult(firstBytes, 0, count, k);
+    return binarySearchWithResult(firstBytes, 0, count, k);
   }
 
   @Override
@@ -44,6 +58,12 @@ public class Node4 extends Node {
   @Override
   public Node getChild(int pos) {
     return children[pos];
+  }
+
+  @Override
+  public Node getChildAtKey(byte key) {
+    int pos = getChildPos(key);
+    return (pos != ILLEGAL_IDX) ? children[pos] : null;
   }
 
   @Override
@@ -80,30 +100,29 @@ public class Node4 extends Node {
   }
 
   /**
-   * insert the child node into the node4 with the key byte
+   * insert the child node into this with the key byte
    *
-   * @param node the node4 to insert into
    * @param childNode the child node
    * @param key the key byte
    * @return the input node4 or an adaptive generated node16
    */
-  public static Node insert(Node node, Node childNode, byte key) {
-    Node4 current = (Node4) node;
-    if (current.count < 4) {
-      //insert leaf into current node
-      current.key = IntegerUtil.setByte(current.key, key, current.count);
-      current.children[current.count] = childNode;
-      current.count++;
-      insertionSort(current);
-      return current;
+  @Override
+  protected BranchNode insert(Node childNode, byte key) {
+    if (this.count < 4) {
+      // insert leaf into current node
+      this.key = IntegerUtil.setByte(this.key, key, this.count);
+      this.children[this.count] = childNode;
+      this.count++;
+      insertionSort(this);
+      return this;
     } else {
-      //grow to Node16
-      Node16 node16 = new Node16(current.prefixLength);
+      // grow to Node16
+      Node16 node16 = new Node16(this.prefixLength());
       node16.count = 4;
-      node16.firstV = LongUtils.initWithFirst4Byte(current.key);
-      System.arraycopy(current.children, 0, node16.children, 0, 4);
-      copyPrefix(current, node16);
-      Node freshOne = Node16.insert(node16, childNode, key);
+      node16.firstV = LongUtils.initWithFirst4Byte(this.key);
+      System.arraycopy(children, 0, node16.children, 0, 4);
+      copyPrefix(this, node16);
+      BranchNode freshOne = node16.insert(childNode, key);
       return freshOne;
     }
   }
@@ -111,23 +130,27 @@ public class Node4 extends Node {
   @Override
   public Node remove(int pos) {
     assert pos < count;
-    children[pos] = null;
     count--;
     key = IntegerUtil.shiftLeftFromSpecifiedPosition(key, pos, (4 - pos - 1));
     for (; pos < count; pos++) {
       children[pos] = children[pos + 1];
     }
+    children[pos] = null;
     if (count == 1) {
-      //shrink to the child node
-      Node child = children[0];
-      byte newLength = (byte) (child.prefixLength + this.prefixLength + 1);
-      byte[] newPrefix = new byte[newLength];
-      System.arraycopy(this.prefix, 0, newPrefix, 0, this.prefixLength);
-      newPrefix[this.prefixLength] = IntegerUtil.firstByte(key);
-      System.arraycopy(child.prefix, 0, newPrefix, this.prefixLength + 1, child.prefixLength);
-      child.prefixLength = newLength;
-      child.prefix = newPrefix;
-      return child;
+      // shrink to the child node
+      Node childNode = children[0];
+      if (childNode instanceof BranchNode) {
+        BranchNode child = (BranchNode) childNode;
+        byte childPrefixLength = child.prefixLength();
+        byte thisPrefixLength = this.prefixLength();
+        byte newLength = (byte) (childPrefixLength + thisPrefixLength + 1);
+        byte[] newPrefix = new byte[newLength];
+        System.arraycopy(this.prefix, 0, newPrefix, 0,thisPrefixLength);
+        newPrefix[thisPrefixLength] = IntegerUtil.firstByte(key);
+        System.arraycopy(child.prefix, 0, newPrefix, thisPrefixLength + 1, childPrefixLength);
+        child.prefix = newPrefix;
+      }
+      return childNode;
     }
     return this;
   }
@@ -164,16 +187,9 @@ public class Node4 extends Node {
     return 4;
   }
 
-
   @Override
   public void replaceChildren(Node[] children) {
-    int pos = getNextLargerPos(ILLEGAL_IDX);
-    int offset = 0;
-    while (pos != ILLEGAL_IDX) {
-      this.children[pos] = children[offset];
-      pos = getNextLargerPos(pos);
-      offset++;
-    }
+    System.arraycopy(children, 0, this.children, 0, count);
   }
 
   /**
@@ -183,7 +199,7 @@ public class Node4 extends Node {
    */
   private static void insertionSort(Node4 node4) {
     byte[] key = IntegerUtil.toBDBytes(node4.key);
-    byte[] sortedKey = Node.sortSmallByteArray(key, node4.children, 0, node4.count - 1);
+    byte[] sortedKey = sortSmallByteArray(key, node4.children, 0, node4.count - 1);
     node4.key = IntegerUtil.fromBDBytes(sortedKey);
   }
 }

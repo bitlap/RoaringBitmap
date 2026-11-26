@@ -1,26 +1,36 @@
 package org.bitlap.roaringbitmap.range;
 
-
-import org.openjdk.jmh.annotations.*;
 import org.bitlap.roaringbitmap.RandomData;
 import org.bitlap.roaringbitmap.RoaringBitmap;
 import org.bitlap.roaringbitmap.Util;
+
+import org.openjdk.jmh.annotations.Benchmark;
+import org.openjdk.jmh.annotations.BenchmarkMode;
+import org.openjdk.jmh.annotations.Fork;
+import org.openjdk.jmh.annotations.Level;
+import org.openjdk.jmh.annotations.Mode;
+import org.openjdk.jmh.annotations.OutputTimeUnit;
+import org.openjdk.jmh.annotations.Param;
+import org.openjdk.jmh.annotations.Scope;
+import org.openjdk.jmh.annotations.Setup;
+import org.openjdk.jmh.annotations.State;
 
 import java.util.concurrent.TimeUnit;
 
 @OutputTimeUnit(TimeUnit.MICROSECONDS)
 @BenchmarkMode(Mode.AverageTime)
-@Fork(value = 1, jvmArgsPrepend =
-        {
-                "-XX:-TieredCompilation",
-                "-XX:+UseSerialGC",
-                "-mx2G",
-                "-ms2G",
-                "-XX:+AlwaysPreTouch"
-        })
+@Fork(
+    value = 1,
+    jvmArgsPrepend = {
+      "-XX:-TieredCompilation",
+      "-XX:+UseSerialGC",
+      "-mx2G",
+      "-ms2G",
+      "-XX:+AlwaysPreTouch"
+    })
 @State(Scope.Benchmark)
 public class ContainsRange {
-  
+
   @Param({"8", "32", "8192"})
   int keys;
 
@@ -29,7 +39,7 @@ public class ContainsRange {
 
   @Param({"true", "false"})
   boolean match;
-  
+
   public enum Scenario {
     START {
       @Override
@@ -53,16 +63,17 @@ public class ContainsRange {
         return Util.toUnsignedLong(bitmap.last()) - 1;
       }
     };
+
     abstract long getMin(RoaringBitmap bitmap);
+
     abstract long getSup(RoaringBitmap bitmap);
   }
-  
+
   private RoaringBitmap bitmap;
-  
+
   private long min;
   private long sup;
 
-  
   @Setup(Level.Trial)
   public void init() {
     bitmap = RandomData.randomBitmap(keys, 0.3, 0.2);
@@ -71,7 +82,7 @@ public class ContainsRange {
     if (match) {
       bitmap.add(min, sup);
     } else if (bitmap.contains(min, sup)) {
-      bitmap.flip((int)((min + sup) / 2));
+      bitmap.flip((int) ((min + sup) / 2));
       assert !bitmap.contains(min, sup);
     }
   }
@@ -83,13 +94,11 @@ public class ContainsRange {
 
   @Benchmark
   public boolean containsViaRank() {
-    if (!bitmap.contains((int)min) || ! bitmap.contains((int)(sup - 1))) {
+    if (!bitmap.contains((int) min) || !bitmap.contains((int) (sup - 1))) {
       return false;
     }
-    int startRank = bitmap.rank((int)min);
-    int endRank = bitmap.rank((int)(sup - 1));
+    int startRank = bitmap.rank((int) min);
+    int endRank = bitmap.rank((int) (sup - 1));
     return endRank - startRank + 1 == sup - min;
   }
-  
-  
 }

@@ -1,8 +1,6 @@
-import java.net.URI
-
 plugins {
-    id("me.champeau.gradle.jmh") version "0.5.0"
-    id("com.github.johnrengelman.shadow") version "6.0.0"
+    id("me.champeau.jmh") version "0.7.2"
+    id("com.gradleup.shadow") version "9.1.0"
 }
 
 val deps: Map<String, String> by extra
@@ -36,8 +34,7 @@ dependencies {
             "com.googlecode.javaewah:JavaEWAH:1.0.8",
             "io.druid:extendedset:0.12.3",
             "com.zaxxer:SparseBitSet:1.0",
-            "me.lemire.integercompression:JavaFastPFOR:0.1.11",
-            "org.roaringbitmap:RoaringBitmap:1.0.0"
+            "me.lemire.integercompression:JavaFastPFOR:0.1.11"
     ).forEach {
         jmh(it)
         testRuntimeOnly(it)
@@ -53,7 +50,7 @@ dependencies {
 jmh {
     jmhVersion = "1.23"
     // tests depend on jmh, not the other way around
-    isIncludeTests = false
+    includeTests.set(false)
     warmupIterations = 5
     iterations = 5
     fork = 1
@@ -68,13 +65,12 @@ tasks.test {
     if (!project.hasProperty("roaringbitmap.jmh")) {
         exclude("**")
     } else {
-        // stop these tests from running before RoaringBitmap
+        // stop these tests from running before roaringbitmap
         shouldRunAfter(project(":RoaringBitmap").tasks.test)
         useJUnitPlatform()
         failFast = true
     }
 }
-
 
 // jmhJar task provided by jmh gradle plugin is currently broken
 // https://github.com/melix/jmh-gradle-plugin/issues/97

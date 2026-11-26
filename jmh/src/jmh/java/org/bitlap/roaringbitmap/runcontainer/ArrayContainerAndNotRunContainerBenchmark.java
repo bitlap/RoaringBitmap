@@ -1,12 +1,12 @@
 package org.bitlap.roaringbitmap.runcontainer;
 
+import org.bitlap.roaringbitmap.RoaringBitmap;
+import org.bitlap.roaringbitmap.buffer.ImmutableRoaringBitmap;
+import org.bitlap.roaringbitmap.realdata.state.RealDataRoaringOnlyBenchmarkState;
+
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Mode;
-import org.bitlap.roaringbitmap.RoaringBitmap;
-import org.bitlap.roaringbitmap.RoaringOnlyBenchmarkState;
-import org.bitlap.roaringbitmap.buffer.ImmutableRoaringBitmap;
-import org.bitlap.roaringbitmap.realdata.state.RealDataRoaringOnlyBenchmarkState;
 
 @BenchmarkMode(Mode.Throughput)
 public class ArrayContainerAndNotRunContainerBenchmark {
@@ -24,7 +24,9 @@ public class ArrayContainerAndNotRunContainerBenchmark {
   public ImmutableRoaringBitmap immutablePairwiseACAndNotRC(RealDataRoaringOnlyBenchmarkState bs) {
     ImmutableRoaringBitmap last = null;
     for (int k = 0; k + 1 < bs.immutableBitmaps.size(); ++k) {
-      last = ImmutableRoaringBitmap.andNot(bs.immutableOnlyArrayContainers.get(k), bs.immutableOnlyRunContainers.get(k + 1));
+      last =
+          ImmutableRoaringBitmap.andNot(
+              bs.immutableOnlyArrayContainers.get(k), bs.immutableOnlyRunContainers.get(k + 1));
     }
     return last;
   }

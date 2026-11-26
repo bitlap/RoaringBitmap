@@ -10,7 +10,7 @@ import java.nio.ByteBuffer;
 
 /**
  * Generic interface for the array underlying roaring bitmap classes.
- * 
+ *
  */
 public interface PointableRoaringArray extends Cloneable {
   /**
@@ -26,7 +26,7 @@ public interface PointableRoaringArray extends Cloneable {
 
   /**
    * Create an independent copy of the underlying array
-   * 
+   *
    * @return a copy
    */
   PointableRoaringArray clone();
@@ -35,33 +35,37 @@ public interface PointableRoaringArray extends Cloneable {
    * This checks whether the container at index i has the value x.
    * This can be faster than calling "getContainerAtIndex" and then calling
    * contains.
-   * 
+   *
    * @param i container index (assumed to be non-negative)
    * @param x 16-bit value to check
    * @return whether the container contains at index i contains x
    */
   boolean containsForContainerAtIndex(int i, char x);
 
-  
   /**
    * Returns the cardinality of the container at the given index. This method is expected to be
    * fast.
-   * 
+   *
    * @param i index
    * @return the cardinality
    */
   int getCardinality(int i);
 
   /**
+   * Validate the content, useful after deserialization.
+   * @return true if the content is valid.
+   */
+  public Boolean validate();
+
+  /**
    * Obsolete method (retired because it forces us to create a new container).
-   * 
+   *
    * @param x 16-bit key
    * @return matching container
    */
-  //MappeableContainer getContainer(short x);
+  // MappeableContainer getContainer(short x);
 
-  
-   /**
+  /**
    * Returns either the index of the container corresponding to key x, or a negative value.
    * @param x 16-bit key
    * @return index of container (negative value if no container found)
@@ -99,16 +103,16 @@ public interface PointableRoaringArray extends Cloneable {
 
   /**
    * Check whether this bitmap has had its runs compressed.
-   * 
+   *
    * @return whether this bitmap has run compression
    */
   boolean hasRunCompression();
 
   /**
    * Serialize.
-   * 
+   *
    * The current bitmap is not modified.
-   * 
+   *
    * @param out the DataOutput stream
    * @throws IOException Signals that an I/O exception has occurred.
    */
@@ -128,21 +132,32 @@ public interface PointableRoaringArray extends Cloneable {
    */
   int serializedSizeInBytes();
 
-
   /**
    * @return number of keys
    */
   int size();
 
   /**
-   * Gets the first value in the array
-   * @return te first value in the array
+   * Gets the smallest unsigned (first) integer in the array.
+   * @return the smallest unsigned (first) integer in the array
    */
   int first();
 
   /**
-   * Gets the last value in the array
-   * @return te last value in the array
+   * Gets the largest unsigned (last) integer in the array.
+   * @return the largest unsigned (last) integer in the array
    */
   int last();
+
+  /**
+   * Gets the smallest signed integer in the array.
+   * @return the smallest signed integer in the array
+   */
+  int firstSigned();
+
+  /**
+   * Gets the largest signed integer in the array.
+   * @return the largest signed integer in the array
+   */
+  int lastSigned();
 }

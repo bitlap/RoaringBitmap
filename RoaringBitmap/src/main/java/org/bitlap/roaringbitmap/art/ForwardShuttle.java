@@ -1,7 +1,5 @@
 package org.bitlap.roaringbitmap.art;
 
-import org.bitlap.roaringbitmap.longlong.LongUtils;
-
 /**
  * visit the leaf node space in ascending order.
  */
@@ -12,17 +10,17 @@ public class ForwardShuttle extends AbstractShuttle {
   }
 
   @Override
-  protected boolean currentBeforeHigh(byte[] current, byte[] high) {
-    return LongUtils.compareHigh(current, high) < 0;
+  protected boolean currentBeforeHigh(long current, long high) {
+    return current < high;
   }
 
   @Override
-  protected int visitedNodeNextPosition(Node node, int pos) {
+  protected int visitedNodeNextPosition(BranchNode node, int pos) {
     return node.getNextLargerPos(pos);
   }
 
   @Override
-  protected int boundaryNodePosition(Node node, boolean inRunDirection) {
+  protected int boundaryNodePosition(BranchNode node, boolean inRunDirection) {
     if (inRunDirection) {
       return node.getMaxPos();
     } else {

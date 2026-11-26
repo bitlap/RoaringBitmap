@@ -1,7 +1,8 @@
 package org.bitlap.roaringbitmap.art;
 
-import java.util.Iterator;
 import org.bitlap.roaringbitmap.Container;
+
+import java.util.Iterator;
 
 public class ContainerIterator implements Iterator<Container> {
 
@@ -64,7 +65,6 @@ public class ContainerIterator implements Iterator<Container> {
         if (container != null) {
           currentContainer = container;
           consumedCurrent = false;
-          this.currentSecondLevelArrIteOver = false;
           currentSecondLevelArrIdx++;
           foundOneContainer = true;
           break;

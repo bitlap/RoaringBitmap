@@ -1,10 +1,12 @@
 package org.bitlap.roaringbitmap;
 
+import static java.lang.Long.numberOfTrailingZeros;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.LongBuffer;
+import java.util.Arrays;
 import java.util.BitSet;
-
 
 /***
  *
@@ -12,31 +14,181 @@ import java.util.BitSet;
  *
  */
 public class BitSetUtil {
-  // todo: add a method to convert a RoaringBitmap to a BitSet using BitSet.valueOf
 
   // a block consists has a maximum of 1024 words, each representing 64 bits,
   // thus representing at maximum 65536 bits
   public static final int BLOCK_LENGTH = BitmapContainer.MAX_CAPACITY / Long.SIZE; //
+
   // 64-bit
   // word
 
-  private static ArrayContainer arrayContainerOf(final int from, final int to,
-      final int cardinality, final long[] words) {
-    // precondition: cardinality is max 4096
-    final char[] content = new char[cardinality];
-    int index = 0;
-
-    for (int i = from, socket = 0; i < to; ++i, socket += Long.SIZE) {
-      long word = words[i];
-      while (word != 0) {
-        long t = word & -word;
-        content[index++] = (char) (socket + Long.bitCount(t - 1));
-        word ^= t;
-      }
-    }
-    return new ArrayContainer(content);
+  /**
+   * Convert a {@link RoaringBitmap} to a {@link BitSet}.
+   * <p>
+   * Equivalent to calling {@code BitSet.valueOf(BitSetUtil.toLongArray(bitmap))}.
+   */
+  public static BitSet bitsetOf(RoaringBitmap bitmap) {
+    return BitSet.valueOf(toLongArray(bitmap));
   }
 
+  /**
+   * Convert a {@link RoaringBitmap} to a {@link BitSet} without copying to an intermediate array.
+   */
+  public static BitSet bitsetOfWithoutCopy(RoaringBitmap bitmap) {
+    if (bitmap.isEmpty()) {
+      return new BitSet(0);
+    }
+    int last = bitmap.last();
+    if (last < 0) {
+      throw new IllegalArgumentException("bitmap has negative bits set");
+    }
+    BitSet bitSet = new BitSet(last);
+    bitmap.forEach((IntConsumer) bitSet::set);
+    return bitSet;
+  }
+
+  /**
+   * Returns an array of little-endian ordered bytes, given a {@link RoaringBitmap}.
+   * <p>
+   * See {@link BitSet#toByteArray()}.
+   */
+  public static byte[] toByteArray(RoaringBitmap bitmap) {
+    if (bitmap.isEmpty()) {
+      return new byte[0];
+    }
+    int last = bitmap.last();
+    if (last < 0) {
+      throw new IllegalArgumentException("bitmap has negative bits set");
+    }
+    // write each container directly into the output, avoiding an intermediate long[]
+    byte[] bytes = new byte[last / Byte.SIZE + 1];
+    LongBuffer longs = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asLongBuffer();
+    long[] scratch = null;
+    RoaringArray highLowContainer = bitmap.highLowContainer;
+    for (int i = 0; i < highLowContainer.size(); i++) {
+      int byteOffset = highLowContainer.getKeyAtIndex(i) * (BLOCK_LENGTH * Long.BYTES);
+      Container container = highLowContainer.getContainerAtIndex(i);
+      if (container instanceof ArrayContainer) {
+        ArrayContainer ac = (ArrayContainer) container;
+        for (int k = 0; k < ac.cardinality; k++) {
+          char x = ac.content[k];
+          bytes[byteOffset + (x >>> 3)] |= (byte) (1 << (x & 7));
+        }
+        continue;
+      }
+      long[] words;
+      if (container instanceof BitmapContainer) {
+        words = ((BitmapContainer) container).bitmap;
+      } else {
+        if (scratch == null) {
+          scratch = new long[BLOCK_LENGTH];
+        } else {
+          Arrays.fill(scratch, 0L);
+        }
+        container.copyBitmapTo(scratch, 0);
+        words = scratch;
+      }
+      int length = Math.min(BLOCK_LENGTH * Long.BYTES, bytes.length - byteOffset);
+      int fullWords = length / Long.BYTES;
+      longs.position(byteOffset / Long.BYTES);
+      longs.put(words, 0, fullWords);
+      for (int b = fullWords * Long.BYTES, shift = 0; b < length; b++, shift += Byte.SIZE) {
+        bytes[byteOffset + b] = (byte) (words[fullWords] >>> shift);
+      }
+    }
+    return bytes;
+  }
+
+  /**
+   * Returns an array of long, given a {@link RoaringBitmap}.
+   * <p>
+   * See {@link BitSet#toLongArray()}.
+   */
+  public static long[] toLongArray(RoaringBitmap bitmap) {
+    if (bitmap.isEmpty()) {
+      return new long[0];
+    }
+
+    int last = bitmap.last();
+    if (last < 0) {
+      throw new IllegalArgumentException("bitmap has negative bits set");
+    }
+    int wordsInUse = last / Long.SIZE + 1;
+    long[] words = new long[wordsInUse];
+
+    ContainerPointer pointer = bitmap.getContainerPointer();
+    int numContainers = Math.max(words.length / BLOCK_LENGTH, 1);
+    int position = 0;
+    for (int i = 0; i <= numContainers; i++) {
+      char key = Util.lowbits(i);
+      if (key == pointer.key()) {
+        Container container = pointer.getContainer();
+        int remaining = wordsInUse - position;
+        int length = Math.min(BLOCK_LENGTH, remaining);
+        if (container instanceof BitmapContainer) {
+          ((BitmapContainer) container).copyBitmapTo(words, position, length);
+        } else {
+          container.copyBitmapTo(words, position);
+        }
+        position += length;
+        pointer.advance();
+        if (pointer.getContainer() == null) {
+          break;
+        }
+      } else {
+        position += BLOCK_LENGTH;
+      }
+    }
+    assert pointer.getContainer() == null;
+    assert position == wordsInUse;
+    return words;
+  }
+
+  /**
+   * Creates array container's content char buffer.
+   *
+   * @param from        first value of the range
+   * @param to          last value of the range
+   * @param cardinality new buffer cardinality, expected to be less than 4096 and more than present
+   *                    values in given bitmap
+   * @param words       bitmap
+   * @return array container's content char buffer
+   */
+  public static char[] arrayContainerBufferOf(
+      final int from, final int to, final int cardinality, final long[] words) {
+    return arrayContainerBufferOf(from, to, new char[cardinality], words);
+  }
+
+  /**
+   * Creates array container's content char buffer.
+   *
+   * @param from        first value of the range
+   * @param to          last value of the range
+   * @param buffer      new buffer, expected to have size less than 4096 and more than present
+   *                    values in given bitmap
+   * @param words       bitmap
+   * @return array container's content char buffer - the same as {@code buffer}
+   */
+  public static char[] arrayContainerBufferOf(
+      final int from, final int to, final char[] buffer, final long[] words) {
+    // precondition: cardinality is max 4096
+    int base = 0;
+    int pos = 0;
+    for (int i = from; i < to; i++) {
+      long word = words[i];
+      while (word != 0L) {
+        buffer[pos++] = (char) (base + numberOfTrailingZeros(word));
+        word &= (word - 1);
+      }
+      base += 64;
+    }
+    return buffer;
+  }
+
+  private static ArrayContainer arrayContainerOf(
+      final int from, final int to, final int cardinality, final long[] words) {
+    return new ArrayContainer(arrayContainerBufferOf(from, to, cardinality, words));
+  }
 
   /**
    * Generate a RoaringBitmap out of a BitSet
@@ -65,7 +217,9 @@ public class BitSetUtil {
       final int to = Math.min(from + BLOCK_LENGTH, words.length);
       final int blockCardinality = cardinality(from, to, words);
       if (blockCardinality > 0) {
-        ans.highLowContainer.insertNewKeyValueAt(containerIndex++, Util.highbits(from * Long.SIZE),
+        ans.highLowContainer.insertNewKeyValueAt(
+            containerIndex++,
+            Util.highbits(from * Long.SIZE),
             BitSetUtil.containerOf(from, to, blockCardinality, words));
       }
     }
@@ -122,13 +276,15 @@ public class BitSetUtil {
       if (blockLength == BLOCK_LENGTH) {
         // Each block becomes a single container, if any bit is set
         if (blockCardinality > 0) {
-          ans.highLowContainer.insertNewKeyValueAt(containerIndex++, Util.highbits(offset),
+          ans.highLowContainer.insertNewKeyValueAt(
+              containerIndex++,
+              Util.highbits(offset),
               BitSetUtil.containerOf(0, blockLength, blockCardinality, wordsBuffer));
         }
         /*
-            Offset can overflow when bitsets size is more than Integer.MAX_VALUE - 64
-            It's harmless though, as it will happen after the last block is added
-         */
+           Offset can overflow when bitsets size is more than Integer.MAX_VALUE - 64
+           It's harmless though, as it will happen after the last block is added
+        */
         offset += (BLOCK_LENGTH * Long.SIZE);
         blockLength = blockCardinality = 0;
       }
@@ -151,7 +307,9 @@ public class BitSetUtil {
 
     // Add block to map, if any bit is set
     if (blockCardinality > 0) {
-      ans.highLowContainer.insertNewKeyValueAt(containerIndex, Util.highbits(offset),
+      ans.highLowContainer.insertNewKeyValueAt(
+          containerIndex,
+          Util.highbits(offset),
           BitSetUtil.containerOf(0, blockLength, blockCardinality, wordsBuffer));
     }
     return ans;
@@ -165,9 +323,8 @@ public class BitSetUtil {
     return sum;
   }
 
-
-  private static Container containerOf(final int from, final int to, final int blockCardinality,
-      final long[] words) {
+  private static Container containerOf(
+      final int from, final int to, final int blockCardinality, final long[] words) {
     // find the best container available
     if (blockCardinality <= ArrayContainer.DEFAULT_MAX_SIZE) {
       // containers with DEFAULT_MAX_SIZE or less integers should be
@@ -180,7 +337,6 @@ public class BitSetUtil {
       return new BitmapContainer(container, blockCardinality);
     }
   }
-
 
   /**
    * Compares a RoaringBitmap and a BitSet. They are equal if and only if they contain the same set

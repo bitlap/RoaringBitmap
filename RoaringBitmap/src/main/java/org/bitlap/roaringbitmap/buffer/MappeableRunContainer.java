@@ -3,8 +3,17 @@
  */
 package org.bitlap.roaringbitmap.buffer;
 
+import static java.nio.ByteOrder.LITTLE_ENDIAN;
+import static org.bitlap.roaringbitmap.Util.resetBitmapRange;
+import static org.bitlap.roaringbitmap.Util.setBitmapRange;
+import static org.bitlap.roaringbitmap.buffer.MappeableBitmapContainer.MAX_CAPACITY;
 
-import org.bitlap.roaringbitmap.*;
+import org.bitlap.roaringbitmap.CharIterator;
+import org.bitlap.roaringbitmap.Container;
+import org.bitlap.roaringbitmap.ContainerBatchIterator;
+import org.bitlap.roaringbitmap.IntConsumer;
+import org.bitlap.roaringbitmap.PeekableCharIterator;
+import org.bitlap.roaringbitmap.RunContainer;
 
 import java.io.DataOutput;
 import java.io.IOException;
@@ -14,10 +23,7 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.util.Arrays;
 import java.util.Iterator;
-
-import static java.nio.ByteOrder.LITTLE_ENDIAN;
-import static org.bitlap.roaringbitmap.Util.*;
-import static org.bitlap.roaringbitmap.buffer.MappeableBitmapContainer.MAX_CAPACITY;
+import java.util.Optional;
 
 /**
  * This container takes the form of runs of consecutive values (effectively, run-length encoding).
@@ -31,8 +37,8 @@ public final class MappeableRunContainer extends MappeableContainer implements C
   private static final int DEFAULT_INIT_SIZE = 4;
   private static final long serialVersionUID = 1L;
 
-  private static int branchyBufferedUnsignedInterleavedBinarySearch(final CharBuffer sb,
-      final int begin, final int end, final char k) {
+  private static int branchyBufferedUnsignedInterleavedBinarySearch(
+      final CharBuffer sb, final int begin, final int end, final char k) {
     int low = begin;
     int high = end - 1;
     while (low <= high) {
@@ -49,33 +55,9 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     return -(low + 1);
   }
 
-  private static int branchyBufferedUnsignedInterleavedBinarySearch(final ByteBuffer sb,
-      int position, final int begin, final int end, final char k) {
-    int low = begin;
-    int high = end - 1;
-    while (low <= high) {
-      final int middleIndex = (low + high) >>> 1;
-      final int middleValue = (sb.getChar(position + 2 * middleIndex * 2));
-      if (middleValue < (int) (k)) {
-        low = middleIndex + 1;
-      } else if (middleValue > (int) (k)) {
-        high = middleIndex - 1;
-      } else {
-        return middleIndex;
-      }
-    }
-    return -(low + 1);
-  }
-
-  private static int bufferedUnsignedInterleavedBinarySearch(final CharBuffer sb, final int begin,
-      final int end, final char k) {
+  private static int bufferedUnsignedInterleavedBinarySearch(
+      final CharBuffer sb, final int begin, final int end, final char k) {
     return branchyBufferedUnsignedInterleavedBinarySearch(sb, begin, end, k);
-  }
-
-
-  private static int bufferedUnsignedInterleavedBinarySearch(final ByteBuffer sb, int position,
-      final int begin, final int end, final char k) {
-    return branchyBufferedUnsignedInterleavedBinarySearch(sb, position, begin, end, k);
   }
 
   protected static int getArraySizeInBytes(int nbrruns) {
@@ -85,7 +67,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
   private static char getLength(char[] vl, int index) {
     return vl[2 * index + 1];
   }
-
 
   private static char getValue(char[] vl, int index) {
     return vl[2 * index];
@@ -97,14 +78,34 @@ public final class MappeableRunContainer extends MappeableContainer implements C
 
   protected CharBuffer valueslength;
 
-  protected int nbrruns = 0;// how many runs, this number should fit in 16 bits.
-
+  protected int nbrruns = 0; // how many runs, this number should fit in 16 bits.
 
   /**
    * Create a container with default capacity
    */
   public MappeableRunContainer() {
     this(DEFAULT_INIT_SIZE);
+  }
+
+  @Override
+  public Boolean validate() {
+    if (nbrruns == 0) {
+      return false;
+    }
+    int runEnd = -2;
+    for (int rlepos = 0; rlepos < this.nbrruns; ++rlepos) {
+      int runStart = (this.getValue(rlepos));
+      if (runStart <= runEnd + 1) {
+        return false;
+      }
+      runEnd = runStart + (this.getLength(rlepos));
+      if (runEnd > 0xFFFF) { // the run must end within the container
+        return false;
+      }
+    }
+    // A run container need not be the smallest encoding of its values: remove, limit and
+    // selectRange, among others, keep a shrinking run container as a run container.
+    return true;
   }
 
   /**
@@ -116,15 +117,13 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     valueslength = CharBuffer.allocate(2 * capacity);
   }
 
-
   private MappeableRunContainer(int nbrruns, final CharBuffer valueslength) {
     this.nbrruns = nbrruns;
-    CharBuffer tmp = valueslength.duplicate();// for thread safety
+    CharBuffer tmp = valueslength.duplicate(); // for thread safety
     this.valueslength = CharBuffer.allocate(Math.max(2 * nbrruns, tmp.limit()));
     tmp.rewind();
     this.valueslength.put(tmp); // may copy more than it needs to??
   }
-
 
   protected MappeableRunContainer(MappeableArrayContainer arr, int nbrRuns) {
     this.nbrruns = nbrRuns;
@@ -295,7 +294,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
         curWord = curWordWith1s & (curWordWith1s + 1);
         // We've lathered and rinsed, so repeat...
       }
-
     }
   }
 
@@ -338,10 +336,10 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     // toBitmapOrArrayContainer(getCardinality()).add(k)
     int index = bufferedUnsignedInterleavedBinarySearch(valueslength, 0, nbrruns, k);
     if (index >= 0) {
-      return this;// already there
+      return this; // already there
     }
-    index = -index - 2;// points to preceding value, possibly -1
-    if (index >= 0) {// possible match
+    index = -index - 2; // points to preceding value, possibly -1
+    if (index >= 0) { // possible match
       int offset = (k) - (getValue(index));
       int le = (getLength(index));
       if (offset <= le) {
@@ -352,8 +350,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
         if (index + 1 < nbrruns) {
           if ((getValue(index + 1)) == (k) + 1) {
             // indeed fusion is needed
-            setLength(index,
-                (char) (getValue(index + 1) + getLength(index + 1) - getValue(index)));
+            setLength(index, (char) (getValue(index + 1) + getLength(index + 1) - getValue(index)));
             recoverRoomAtIndex(index + 1);
             return this;
           }
@@ -392,7 +389,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     return nbrruns == 0;
   }
 
-
   @Override
   public MappeableContainer and(MappeableArrayContainer x) {
     MappeableArrayContainer ac = new MappeableArrayContainer(x.cardinality);
@@ -406,17 +402,16 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     int rlelength = (this.getLength(rlepos));
     while (arraypos < x.cardinality) {
       int arrayval = (x.content.get(arraypos));
-      while (rleval + rlelength < arrayval) {// this will frequently be false
+      while (rleval + rlelength < arrayval) { // this will frequently be false
         ++rlepos;
         if (rlepos == this.nbrruns) {
-          return ac;// we are done
+          return ac; // we are done
         }
         rleval = (this.getValue(rlepos));
         rlelength = (this.getLength(rlepos));
       }
       if (rleval > arrayval) {
-        arraypos =
-            BufferUtil.advanceUntil(x.content, arraypos, x.cardinality, (char)rleval);
+        arraypos = BufferUtil.advanceUntil(x.content, arraypos, x.cardinality, (char) rleval);
       } else {
         ac.content.put(ac.cardinality, (char) arrayval);
         ac.cardinality++;
@@ -466,7 +461,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     } else {
       return answer.toArrayContainer();
     }
-
   }
 
   @Override
@@ -495,10 +489,10 @@ public final class MappeableRunContainer extends MappeableContainer implements C
           xstart = (x.getValue(xrlepos));
           xend = xstart + (x.getLength(xrlepos)) + 1;
         }
-      } else {// they overlap
+      } else { // they overlap
         final int lateststart = Math.max(start, xstart);
         int earliestend;
-        if (end == xend) {// improbable
+        if (end == xend) { // improbable
           earliestend = end;
           rlepos++;
           xrlepos++;
@@ -518,7 +512,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
             end = start + (this.getLength(rlepos)) + 1;
           }
 
-        } else {// end > xend
+        } else { // end > xend
           earliestend = xend;
           xrlepos++;
           if (xrlepos < x.nbrruns) {
@@ -546,8 +540,9 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     if (card <= MappeableArrayContainer.DEFAULT_MAX_SIZE) {
       // if the cardinality is small, we construct the solution in place
       MappeableArrayContainer ac = new MappeableArrayContainer(card);
-      ac.cardinality = org.bitlap.roaringbitmap.Util.unsignedDifference(this.getCharIterator(),
-          x.getCharIterator(), ac.content.array());
+      ac.cardinality =
+          org.bitlap.roaringbitmap.Util.unsignedDifference(
+              this.getCharIterator(), x.getCharIterator(), ac.content.array());
       return ac;
     }
     // otherwise, we generate a bitmap
@@ -671,7 +666,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     }
   }
 
-
   // To check if a value length can be prepended with a given value
   private boolean canPrependValueLength(int value, int index) {
     if (index < this.nbrruns) {
@@ -681,20 +675,15 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     return false;
   }
 
-
-
   @Override
   public void clear() {
     nbrruns = 0;
   }
 
-
   @Override
   public MappeableContainer clone() {
     return new MappeableRunContainer(nbrruns, valueslength);
   }
-
-
 
   // To set the last value of a value length
   private void closeValueLength(int value, int index) {
@@ -704,17 +693,26 @@ public final class MappeableRunContainer extends MappeableContainer implements C
 
   @Override
   public boolean contains(char x) {
-    int index = bufferedUnsignedInterleavedBinarySearch(valueslength, 0, nbrruns, x);
-    if (index >= 0) {
-      return true;
+    if (BufferUtil.isBackedBySimpleArray(valueslength)) {
+      return RunContainer.contains(valueslength.array(), nbrruns, x);
     }
-    index = -index - 2; // points to preceding value, possibly -1
-    if (index != -1) {// possible match
-      int offset = (x) - (getValue(index));
-      int le = (getLength(index));
-      return offset <= le;
+    if (nbrruns == 0) {
+      return false;
     }
-    return false;
+    // Same search as RunContainer.contains(char[], int, char).
+    final CharBuffer vl = valueslength;
+    int base = 0;
+    int n = nbrruns;
+    while (n > 16) {
+      final int half = n >>> 1;
+      base = (vl.get(2 * (base + half)) <= x) ? base + half : base;
+      n -= half;
+    }
+    final int last = base + n - 1;
+    while (base < last && vl.get(2 * base + 2) <= x) {
+      base++;
+    }
+    return Integer.compareUnsigned(x - vl.get(2 * base), vl.get(2 * base + 1)) <= 0;
   }
 
   /**
@@ -727,19 +725,23 @@ public final class MappeableRunContainer extends MappeableContainer implements C
    * @return whether the run container contains x
    */
   public static boolean contains(ByteBuffer buf, int position, char x, final int numRuns) {
-    int index = bufferedUnsignedInterleavedBinarySearch(buf, position, 0, numRuns, x);
-    if (index >= 0) {
-      return true;
+    if (numRuns == 0) {
+      return false;
     }
-    index = -index - 2; // points to preceding value, possibly -1
-    if (index != -1) {// possible match
-      int offset = (x)
-          - (buf.getChar(position + index * 2 * 2));
-      int le = (buf.getChar(position + index * 2 * 2 + 2));
-      return offset <= le;
+    // Same search as RunContainer.contains(char[], int, char); each run takes 4 bytes.
+    int base = 0;
+    int n = numRuns;
+    while (n > 16) {
+      final int half = n >>> 1;
+      base = (buf.getChar(position + 4 * (base + half)) <= x) ? base + half : base;
+      n -= half;
     }
-    return false;
-
+    final int last = base + n - 1;
+    while (base < last && buf.getChar(position + 4 * base + 4) <= x) {
+      base++;
+    }
+    final int start = buf.getChar(position + 4 * base);
+    return Integer.compareUnsigned(x - start, buf.getChar(position + 4 * base + 2)) <= 0;
   }
 
   // a very cheap check... if you have more than 4096, then you should use a bitmap container.
@@ -762,26 +764,37 @@ public final class MappeableRunContainer extends MappeableContainer implements C
 
   // Push all values length to the end of the array (resize array if needed)
   private void copyToOffset(int offset) {
-    final int minCapacity = 2 * (offset + nbrruns);
-    if (valueslength.capacity() < minCapacity) {
+    int minCapacity = 2 * (offset + nbrruns);
+    Optional<CharBuffer> newvalueslength = computeNewCapacity(valueslength.capacity(), minCapacity);
+    if (newvalueslength.isPresent()) {
       // expensive case where we need to reallocate
-      int newCapacity = valueslength.capacity();
-      while (newCapacity < minCapacity) {
-        newCapacity = (newCapacity == 0) ? DEFAULT_INIT_SIZE
-            : newCapacity < 64 ? newCapacity * 2
-                : newCapacity < 1024 ? newCapacity * 3 / 2 : newCapacity * 5 / 4;
-      }
-      CharBuffer newvalueslength = CharBuffer.allocate(newCapacity);
-      copyValuesLength(this.valueslength, 0, newvalueslength, offset, nbrruns);
-      this.valueslength = newvalueslength;
+      copyValuesLength(this.valueslength, 0, newvalueslength.get(), offset, nbrruns);
+      this.valueslength = newvalueslength.get();
     } else {
       // efficient case where we just copy
       copyValuesLength(this.valueslength, 0, this.valueslength, offset, nbrruns);
     }
   }
 
-  private void copyValuesLength(CharBuffer src, int srcIndex, CharBuffer dst, int dstIndex,
-      int length) {
+  private static Optional<CharBuffer> computeNewCapacity(int oldCapacity, int minCapacity) {
+    if (oldCapacity < minCapacity) {
+      int newCapacity = oldCapacity;
+      while ((newCapacity = computeNewCapacity(newCapacity)) < minCapacity) {}
+      return Optional.of(CharBuffer.allocate(newCapacity));
+    }
+    return Optional.empty();
+  }
+
+  private static int computeNewCapacity(int oldCapacity) {
+    return oldCapacity == 0
+        ? DEFAULT_INIT_SIZE
+        : oldCapacity < 64
+            ? oldCapacity * 2
+            : oldCapacity < 1024 ? oldCapacity * 3 / 2 : oldCapacity * 5 / 4;
+  }
+
+  private void copyValuesLength(
+      CharBuffer src, int srcIndex, CharBuffer dst, int dstIndex, int length) {
     if (BufferUtil.isBackedBySimpleArray(src) && BufferUtil.isBackedBySimpleArray(dst)) {
       // common case.
       System.arraycopy(src.array(), 2 * srcIndex, dst.array(), 2 * dstIndex, 2 * length);
@@ -804,7 +817,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     valueslength.put(2 * index + 1, (char) (valueslength.get(2 * index + 1) - 1));
   }
 
-
   private void decrementValue() {
     valueslength.put(0, (char) (valueslength.get(0) - 1));
   }
@@ -812,18 +824,11 @@ public final class MappeableRunContainer extends MappeableContainer implements C
   // not thread safe!
   // not actually used anywhere, but potentially useful
   private void ensureCapacity(int minNbRuns) {
-    final int minCapacity = 2 * minNbRuns;
-    if (valueslength.capacity() < minCapacity) {
-      int newCapacity = valueslength.capacity();
-      while (newCapacity < minCapacity) {
-        newCapacity = (newCapacity == 0) ? DEFAULT_INIT_SIZE
-            : newCapacity < 64 ? newCapacity * 2
-                : newCapacity < 1024 ? newCapacity * 3 / 2 : newCapacity * 5 / 4;
-      }
-      final CharBuffer nv = CharBuffer.allocate(newCapacity);
+    Optional<CharBuffer> nv = computeNewCapacity(valueslength.capacity(), 2 * minNbRuns);
+    if (nv.isPresent()) {
       valueslength.rewind();
-      nv.put(valueslength);
-      valueslength = nv;
+      nv.get().put(valueslength);
+      valueslength = nv.get();
     }
   }
 
@@ -876,7 +881,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
       if (arrayContainer.select(pos) != runStart) {
         return false;
       }
-      if (arrayContainer.select(pos + length) != (char)((runStart) + length)) {
+      if (arrayContainer.select(pos + length) != (char) ((runStart) + length)) {
         return false;
       }
       pos += length + 1;
@@ -895,7 +900,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
       }
     }
   }
-
 
   @Override
   public MappeableContainer flip(char x) {
@@ -940,7 +944,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
   }
 
   @Override
-  public CharIterator getReverseCharIterator() {
+  public PeekableCharIterator getReverseCharIterator() {
     if (isArrayBacked()) {
       return new RawReverseMappeableRunContainerCharIterator(this);
     }
@@ -990,7 +994,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
   public MappeableContainer iadd(int begin, int end) {
     // TODO: it might be better and simpler to do return
     // toBitmapOrArrayContainer(getCardinality()).iadd(begin,end)
-    if(end == begin) {
+    if (end == begin) {
       return this;
     }
     if ((begin > end) || (end > (1 << 16))) {
@@ -1003,8 +1007,9 @@ public final class MappeableRunContainer extends MappeableContainer implements C
 
     int bIndex =
         bufferedUnsignedInterleavedBinarySearch(this.valueslength, 0, this.nbrruns, (char) begin);
-    int eIndex = bufferedUnsignedInterleavedBinarySearch(this.valueslength, 0, this.nbrruns,
-        (char) (end - 1));
+    int eIndex =
+        bufferedUnsignedInterleavedBinarySearch(
+            this.valueslength, bIndex >= 0 ? bIndex : -bIndex - 1, this.nbrruns, (char) (end - 1));
 
     if (bIndex >= 0 && eIndex >= 0) {
       mergeValuesLength(bIndex, eIndex);
@@ -1084,8 +1089,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     }
   }
 
-
-
   @Override
   public MappeableContainer iand(MappeableArrayContainer x) {
     return and(x);
@@ -1095,7 +1098,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
   public MappeableContainer iand(MappeableBitmapContainer x) {
     return and(x);
   }
-
 
   @Override
   public MappeableContainer iand(MappeableRunContainer x) {
@@ -1123,7 +1125,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     }
     return ilazyorToRun(x);
   }
-
 
   private MappeableContainer ilazyorToRun(MappeableArrayContainer x) {
     if (isFull()) {
@@ -1165,11 +1166,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
 
   // not thread safe!
   private void increaseCapacity() {
-    int newCapacity = (valueslength.capacity() == 0) ? DEFAULT_INIT_SIZE
-        : valueslength.capacity() < 64 ? valueslength.capacity() * 2
-            : valueslength.capacity() < 1024 ? valueslength.capacity() * 3 / 2
-                : valueslength.capacity() * 5 / 4;
-
+    int newCapacity = computeNewCapacity(valueslength.capacity());
     final CharBuffer nv = CharBuffer.allocate(newCapacity);
     valueslength.rewind();
     nv.put(valueslength);
@@ -1191,7 +1188,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     setValue(index, (char) (value));
     setLength(index, (char) (length - (value - initialValue)));
   }
-
 
   @Override
   public MappeableContainer inot(int rangeStart, int rangeEnd) {
@@ -1267,11 +1263,11 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     // use local variables so we are always reading 1 location ahead.
 
     char bufferedValue = 0, bufferedLength = 0; // 65535 start and 65535 length would be illegal,
-                                                 // could use as sentinel
+    // could use as sentinel
     char nextValue = 0, nextLength = 0;
     if (k < myNbrRuns) { // prime the readahead variables
-      bufferedValue = vl[2 * k];// getValue(k);
-      bufferedLength = vl[2 * k + 1];// getLength(k);
+      bufferedValue = vl[2 * k]; // getValue(k);
+      bufferedLength = vl[2 * k + 1]; // getLength(k);
     }
 
     ans.smartAppendExclusive(vl, (char) rangeStart, (char) (rangeEnd - rangeStart - 1));
@@ -1282,8 +1278,8 @@ public final class MappeableRunContainer extends MappeableContainer implements C
             "internal error in inot, writer has overtaken reader!! " + k + " " + ans.nbrruns);
       }
       if (k + 1 < myNbrRuns) {
-        nextValue = vl[2 * (k + 1)];// getValue(k+1); // readahead for next iteration
-        nextLength = vl[2 * (k + 1) + 1];// getLength(k+1);
+        nextValue = vl[2 * (k + 1)]; // getValue(k+1); // readahead for next iteration
+        nextLength = vl[2 * (k + 1) + 1]; // getLength(k+1);
       }
       ans.smartAppendExclusive(vl, bufferedValue, bufferedLength);
       bufferedValue = nextValue;
@@ -1306,7 +1302,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     int rlelength = (this.getLength(rlepos));
     while (arraypos < x.cardinality) {
       int arrayval = (x.content.get(arraypos));
-      while (rleval + rlelength < arrayval) {// this will frequently be false
+      while (rleval + rlelength < arrayval) { // this will frequently be false
         ++rlepos;
         if (rlepos == this.nbrruns) {
           return false;
@@ -1359,7 +1355,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
           xstart = (x.getValue(xrlepos));
           xend = xstart + (x.getLength(xrlepos)) + 1;
         }
-      } else {// they overlap
+      } else { // they overlap
         return true;
       }
     }
@@ -1455,7 +1451,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
       this.smartAppend(vl, x.getValue(xrlepos), x.getLength(xrlepos));
       ++xrlepos;
     }
-    return this.toBitmapIfNeeded();
+    return this.toEfficientContainer();
   }
 
   @Override
@@ -1463,7 +1459,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
   public MappeableContainer iremove(int begin, int end) {
     // TODO: it might be better and simpler to do return
     // toBitmapOrArrayContainer(getCardinality()).iremove(begin,end)
-    if(end == begin) {
+    if (end == begin) {
       return this;
     }
     if ((begin > end) || (end > (1 << 16))) {
@@ -1476,8 +1472,9 @@ public final class MappeableRunContainer extends MappeableContainer implements C
 
     int bIndex =
         bufferedUnsignedInterleavedBinarySearch(this.valueslength, 0, this.nbrruns, (char) begin);
-    int eIndex = bufferedUnsignedInterleavedBinarySearch(this.valueslength, 0, this.nbrruns,
-        (char) (end - 1));
+    int eIndex =
+        bufferedUnsignedInterleavedBinarySearch(
+            this.valueslength, bIndex >= 0 ? bIndex : -bIndex - 1, this.nbrruns, (char) (end - 1));
 
     if (bIndex >= 0) {
       if (eIndex < 0) {
@@ -1500,7 +1497,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
         }
       }
       // last run is one charer
-      if (getLength(eIndex) == 0) {// special case where we remove last run
+      if (getLength(eIndex) == 0) { // special case where we remove last run
         recoverRoomsInRange(eIndex - 1, eIndex);
       } else {
         incrementValue(eIndex);
@@ -1543,9 +1540,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
             recoverRoomsInRange(bIndex, eIndex);
           }
         }
-
       }
-
     }
     return this;
   }
@@ -1614,14 +1609,12 @@ public final class MappeableRunContainer extends MappeableContainer implements C
         i.remove();
       }
     };
-
   }
 
   @Override
   public MappeableContainer ixor(MappeableArrayContainer x) {
     return xor(x);
   }
-
 
   @Override
   public MappeableContainer ixor(MappeableBitmapContainer x) {
@@ -1635,7 +1628,8 @@ public final class MappeableRunContainer extends MappeableContainer implements C
 
   private MappeableRunContainer lazyandNot(MappeableArrayContainer x) {
     if (x.isEmpty()) {
-      return this;
+      // andNot is not in place: the caller owns the result and may write to it
+      return (MappeableRunContainer) clone();
     }
     MappeableRunContainer answer =
         new MappeableRunContainer(CharBuffer.allocate(2 * (this.nbrruns + x.cardinality)), 0);
@@ -1699,8 +1693,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     return answer;
   }
 
-
-
   protected MappeableContainer lazyor(MappeableArrayContainer x) {
     return lazyorToRun(x);
   }
@@ -1749,11 +1741,13 @@ public final class MappeableRunContainer extends MappeableContainer implements C
   }
 
   private MappeableContainer lazyxor(MappeableArrayContainer x) {
+    // xor is not in place, and ixor of an array container returns this result: the caller owns
+    // it and may write to it, so it must not be one of the operands
     if (x.isEmpty()) {
-      return this;
+      return clone();
     }
     if (this.nbrruns == 0) {
-      return x;
+      return x.clone();
     }
     MappeableRunContainer answer =
         new MappeableRunContainer(CharBuffer.allocate(2 * (this.nbrruns + x.getCardinality())), 0);
@@ -1802,15 +1796,18 @@ public final class MappeableRunContainer extends MappeableContainer implements C
         break;
       }
     }
-
-    CharBuffer newBuf = CharBuffer.allocate(2 * (r + 1));
-    for (int i = 0; i < 2 * (r + 1); ++i) {
-      newBuf.put(valueslength.get(i)); // could be optimized
+    CharBuffer newBuf;
+    if (BufferUtil.isBackedBySimpleArray(valueslength)) {
+      char[] newArray = Arrays.copyOf(valueslength.array(), 2 * (r + 1));
+      newBuf = CharBuffer.wrap(newArray);
+    } else {
+      newBuf = CharBuffer.allocate(2 * (r + 1));
+      for (int i = 0; i < 2 * (r + 1); i++) {
+        newBuf.put(valueslength.get(i));
+      }
     }
     MappeableRunContainer rc = new MappeableRunContainer(newBuf, r + 1);
-
-    rc.setLength(r,
-        (char) ((rc.getLength(r)) - cardinality + maxcardinality));
+    rc.setLength(r, (char) (rc.getLength(r) - cardinality + maxcardinality));
     return rc;
   }
 
@@ -1936,7 +1933,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     if (answer.isFull()) {
       return full();
     }
-    return answer.toBitmapIfNeeded();
+    return answer.toEfficientContainer();
   }
 
   // Prepend a value length with all values starting from a given value
@@ -1949,6 +1946,10 @@ public final class MappeableRunContainer extends MappeableContainer implements C
 
   @Override
   public int rank(char lowbits) {
+    // rank(Character.MAX_VALUE) is the full cardinality (see MappeableContainer.rank javadoc).
+    if (lowbits == Character.MAX_VALUE) {
+      return getCardinality();
+    }
     int answer = 0;
     for (int k = 0; k < this.nbrruns; ++k) {
       int value = (getValue(k));
@@ -2005,10 +2006,10 @@ public final class MappeableRunContainer extends MappeableContainer implements C
         incrementValue(index);
         decrementLength(index);
       }
-      return this;// already there
+      return this; // already there
     }
-    index = -index - 2;// points to preceding value, possibly -1
-    if (index >= 0) {// possible match
+    index = -index - 2; // points to preceding value, possibly -1
+    if (index >= 0) { // possible match
       int offset = (x) - (getValue(index));
       int le = (getLength(index));
       if (offset < le) {
@@ -2037,7 +2038,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
   /**
    * Convert to Array or Bitmap container if the serialized form would be shorter
    */
-
   @Override
   public MappeableContainer runOptimize() {
     return toEfficientContainer(); // which had the same functionality.
@@ -2062,18 +2062,13 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     return serializedSizeInBytes(nbrruns);
   }
 
-
-
   private void setLength(int index, char v) {
     setLength(valueslength, index, v);
   }
 
-
-
   private void setLength(CharBuffer valueslength, int index, char v) {
     valueslength.put(2 * index + 1, v);
   }
-
 
   private void setValue(int index, char v) {
     setValue(valueslength, index, v);
@@ -2083,17 +2078,16 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     valueslength.put(2 * index, v);
   }
 
-
-
   // assume that the (maybe) inplace operations
   // will never actually *be* in place if they are
   // to return ArrayContainer or BitmapContainer
 
   private void smartAppend(char[] vl, char val) {
     int oldend;
-    if ((nbrruns == 0) || (
-            (val) > (oldend = (vl[2 * (nbrruns - 1)])
-            + (vl[2 * (nbrruns - 1) + 1])) + 1)) { // we add a new one
+    if ((nbrruns == 0)
+        || ((val)
+            > (oldend = (vl[2 * (nbrruns - 1)]) + (vl[2 * (nbrruns - 1) + 1]))
+                + 1)) { // we add a new one
       vl[2 * nbrruns] = val;
       vl[2 * nbrruns + 1] = 0;
       nbrruns++;
@@ -2106,9 +2100,10 @@ public final class MappeableRunContainer extends MappeableContainer implements C
 
   void smartAppend(char start, char length) {
     int oldend;
-    if ((nbrruns == 0) || ((start) > (oldend =
-          (getValue(nbrruns - 1)) + (getLength(nbrruns - 1)))
-          + 1)) { // we add a new one
+    if ((nbrruns == 0)
+        || ((start)
+            > (oldend = (getValue(nbrruns - 1)) + (getLength(nbrruns - 1)))
+                + 1)) { // we add a new one
       ensureCapacity(nbrruns + 1);
       valueslength.put(2 * nbrruns, start);
       valueslength.put(2 * nbrruns + 1, length);
@@ -2123,9 +2118,10 @@ public final class MappeableRunContainer extends MappeableContainer implements C
 
   private void smartAppend(char[] vl, char start, char length) {
     int oldend;
-    if ((nbrruns == 0) || (
-            (start) > (oldend = (vl[2 * (nbrruns - 1)])
-            + (vl[2 * (nbrruns - 1) + 1])) + 1)) { // we add a new one
+    if ((nbrruns == 0)
+        || ((start)
+            > (oldend = (vl[2 * (nbrruns - 1)]) + (vl[2 * (nbrruns - 1) + 1]))
+                + 1)) { // we add a new one
       vl[2 * nbrruns] = start;
       vl[2 * nbrruns + 1] = length;
       nbrruns++;
@@ -2133,16 +2129,16 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     }
     int newend = (start) + (length) + 1;
     if (newend > oldend) { // we merge
-      vl[2 * (nbrruns - 1) + 1] =
-          (char) (newend - 1 - (vl[2 * (nbrruns - 1)]));
+      vl[2 * (nbrruns - 1) + 1] = (char) (newend - 1 - (vl[2 * (nbrruns - 1)]));
     }
   }
 
   private void smartAppendExclusive(char[] vl, char val) {
     int oldend;
-    if ((nbrruns == 0) || (
-            (val) > (oldend = (getValue(nbrruns - 1))
-            + (getLength(nbrruns - 1)) + 1))) { // we add a new one
+    if ((nbrruns == 0)
+        || ((val)
+            > (oldend =
+                (getValue(nbrruns - 1)) + (getLength(nbrruns - 1)) + 1))) { // we add a new one
       vl[2 * nbrruns] = val;
       vl[2 * nbrruns + 1] = 0;
       nbrruns++;
@@ -2182,9 +2178,9 @@ public final class MappeableRunContainer extends MappeableContainer implements C
 
   private void smartAppendExclusive(char[] vl, char start, char length) {
     int oldend;
-    if ((nbrruns == 0) || (
-            start > (oldend = getValue(nbrruns - 1)
-            + getLength(nbrruns - 1) + 1))) { // we add a new one
+    if ((nbrruns == 0)
+        || (start
+            > (oldend = getValue(nbrruns - 1) + getLength(nbrruns - 1) + 1))) { // we add a new one
       vl[2 * nbrruns] = start;
       vl[2 * nbrruns + 1] = length;
       nbrruns++;
@@ -2226,17 +2222,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     }
   }
 
-
-  // convert to bitmap *if needed* (useful if you know it can't be an array)
-  private MappeableContainer toBitmapIfNeeded() {
-    int sizeAsRunContainer = MappeableRunContainer.serializedSizeInBytes(this.nbrruns);
-    int sizeAsBitmapContainer = MappeableBitmapContainer.serializedSizeInBytes(0);
-    if (sizeAsBitmapContainer > sizeAsRunContainer) {
-      return this;
-    }
-    return toBitmapContainer();
-  }
-
   /**
    * Convert the container to either a Bitmap or an Array Container, depending on the cardinality.
    *
@@ -2272,7 +2257,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
   public Container toContainer() {
     return new RunContainer(this);
   }
-
 
   // convert to bitmap or array *if needed*
   private MappeableContainer toEfficientContainer() {
@@ -2330,10 +2314,9 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     StringBuilder sb = new StringBuilder("[]".length() + "-123456789,".length() * nbrruns);
     for (int k = 0; k < this.nbrruns; ++k) {
       sb.append('[');
-      sb.append((int)(this.getValue(k)));
+      sb.append((int) (this.getValue(k)));
       sb.append(',');
-      sb.append((this.getValue(k))
-          + (this.getLength(k)));
+      sb.append((this.getValue(k)) + (this.getLength(k)));
       sb.append(']');
     }
     return sb.toString();
@@ -2380,7 +2363,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     source.position(0);
     source.limit(nbrruns * 2);
     CharBuffer target = buffer.asCharBuffer();
-    target.put((char)nbrruns);
+    target.put((char) nbrruns);
     target.put(source);
     int bytesWritten = (nbrruns * 2 + 1) * 2;
     buffer.position(buffer.position() + bytesWritten);
@@ -2468,20 +2451,17 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     return answer.toEfficientContainer();
   }
 
-
   @Override
   public void forEach(char msb, IntConsumer ic) {
-    int high = ((int)msb) << 16;
-    for(int k = 0; k < this.nbrruns; ++k) {
+    int high = ((int) msb) << 16;
+    for (int k = 0; k < this.nbrruns; ++k) {
       int base = (this.getValue(k) & 0xFFFF) | high;
       int le = this.getLength(k) & 0xFFFF;
-      for(int l = base; l - le <= base; ++l) {
-        ic.accept(l);
+      for (int i = 0; i <= le; ++i) {
+        ic.accept(base + i);
       }
     }
   }
-
-
 
   @Override
   public int andCardinality(MappeableArrayContainer x) {
@@ -2495,17 +2475,17 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     int rlelength = (this.getLength(rlepos));
     while (arraypos < x.cardinality) {
       int arrayval = (x.content.get(arraypos));
-      while (rleval + rlelength < arrayval) {// this will frequently be false
+      while (rleval + rlelength < arrayval) { // this will frequently be false
         ++rlepos;
         if (rlepos == this.nbrruns) {
-          return andCardinality;// we are done
+          return andCardinality; // we are done
         }
         rleval = (this.getValue(rlepos));
         rlelength = (this.getLength(rlepos));
       }
       if (rleval > arrayval) {
-        arraypos = BufferUtil.advanceUntil(x.content, arraypos,
-            x.cardinality, this.getValue(rlepos));
+        arraypos =
+            BufferUtil.advanceUntil(x.content, arraypos, x.cardinality, this.getValue(rlepos));
       } else {
         andCardinality++;
         arraypos++;
@@ -2513,7 +2493,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     }
     return andCardinality;
   }
-
 
   @Override
   public int andCardinality(MappeableBitmapContainer x) {
@@ -2550,10 +2529,10 @@ public final class MappeableRunContainer extends MappeableContainer implements C
           xstart = (x.getValue(xrlepos));
           xend = xstart + (x.getLength(xrlepos)) + 1;
         }
-      } else {// they overlap
+      } else { // they overlap
         final int lateststart = Math.max(start, xstart);
         int earliestend;
-        if (end == xend) {// improbable
+        if (end == xend) { // improbable
           earliestend = end;
           rlepos++;
           xrlepos++;
@@ -2573,7 +2552,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
             end = start + (this.getLength(rlepos)) + 1;
           }
 
-        } else {// end > xend
+        } else { // end > xend
           earliestend = xend;
           xrlepos++;
           if (xrlepos < x.nbrruns) {
@@ -2587,7 +2566,6 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     }
     return cardinality;
   }
-
 
   @Override
   public MappeableBitmapContainer toBitmapContainer() {
@@ -2681,17 +2659,17 @@ public final class MappeableRunContainer extends MappeableContainer implements C
   @Override
   protected boolean contains(MappeableRunContainer runContainer) {
     int i1 = 0, i2 = 0;
-    while(i1 < numberOfRuns() && i2 < runContainer.numberOfRuns()) {
+    while (i1 < numberOfRuns() && i2 < runContainer.numberOfRuns()) {
       int start1 = (getValue(i1));
       int stop1 = start1 + (getLength(i1));
       int start2 = (runContainer.getValue(i2));
       int stop2 = start2 + (runContainer.getLength(i2));
-      if(start1 > start2) {
+      if (start1 > start2) {
         return false;
       } else {
-        if(stop1 > stop2) {
+        if (stop1 > stop2) {
           i2++;
-        } else if(stop1 == stop2) {
+        } else if (stop1 == stop2) {
           i1++;
           i2++;
         } else {
@@ -2710,11 +2688,11 @@ public final class MappeableRunContainer extends MappeableContainer implements C
       return false;
     }
     int ia = 0, ir = 0;
-    while(ia < arrayContainer.getCardinality() && ir < runCount) {
+    while (ia < arrayContainer.getCardinality() && ir < runCount) {
       int start = (getValue(ir));
       int stop = start + (getLength(ir));
       int value = (arrayContainer.content.get(ia));
-      if(value < start) {
+      if (value < start) {
         return false;
       } else if (value > stop) {
         ++ir;
@@ -2733,30 +2711,38 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     }
     final int runCount = numberOfRuns();
     char ib = 0, ir = 0;
-    while(ib < MappeableBitmapContainer.MAX_CAPACITY / 64 && ir < runCount) {
+    int start = getValue(0);
+    int stop = start + getLength(0);
+    while (ib < MappeableBitmapContainer.MAX_CAPACITY / 64 && ir < runCount) {
       long w = bitmapContainer.bitmap.get(ib);
-      while (w != 0 && ir < runCount) {
-        int start = (getValue(ir));
-        int stop = start+ (getLength(ir));
-        long t = w & -w;
+      while (w != 0) {
         long r = ib * 64 + Long.numberOfTrailingZeros(w);
         if (r < start) {
           return false;
-        } else if(r > stop) {
+        } else if (r > stop) {
           ++ir;
+          if (ir == runCount) {
+            break;
+          }
+          start = getValue(ir);
+          stop = start + getLength(ir);
+
+        } else if (ib * 64 + 64 < stop) {
+          ib = (char) (stop / 64);
+          w = bitmapContainer.bitmap.get(ib);
         } else {
-          w ^= t;
+          w &= w - 1;
         }
       }
-      if(w == 0) {
+      if (w == 0) {
         ++ib;
       } else {
         return false;
       }
     }
-    if(ib < MappeableBitmapContainer.MAX_CAPACITY / 64) {
-      for(; ib < MappeableBitmapContainer.MAX_CAPACITY / 64 ; ib++) {
-        if(bitmapContainer.bitmap.get(ib) != 0) {
+    if (ib < MappeableBitmapContainer.MAX_CAPACITY / 64) {
+      for (; ib < MappeableBitmapContainer.MAX_CAPACITY / 64; ib++) {
+        if (bitmapContainer.bitmap.get(ib) != 0) {
           return false;
         }
       }
@@ -2766,15 +2752,14 @@ public final class MappeableRunContainer extends MappeableContainer implements C
 
   @Override
   public boolean intersects(int minimum, int supremum) {
-    if((minimum < 0) || (supremum < minimum) || (supremum > (1<<16))) {
+    if ((minimum < 0) || (supremum < minimum) || (supremum > (1 << 16))) {
       throw new RuntimeException("This should never happen (bug).");
     }
     for (int i = 0; i < numberOfRuns(); ++i) {
       char runFirstValue = getValue(i);
       char runLastValue = (char) (runFirstValue + getLength(i));
 
-      if ((runFirstValue) < supremum
-          && (runLastValue) - ((char) minimum) >= 0){
+      if ((runFirstValue) < supremum && (runLastValue) - ((char) minimum) >= 0) {
         return true;
       }
     }
@@ -2796,10 +2781,7 @@ public final class MappeableRunContainer extends MappeableContainer implements C
     }
     return false;
   }
-
-
 }
-
 
 final class MappeableRunContainerCharIterator implements PeekableCharIterator {
   private int pos;
@@ -2809,9 +2791,7 @@ final class MappeableRunContainerCharIterator implements PeekableCharIterator {
 
   private MappeableRunContainer parent;
 
-  MappeableRunContainerCharIterator() {
-
-  }
+  MappeableRunContainerCharIterator() {}
 
   MappeableRunContainerCharIterator(MappeableRunContainer p) {
     wrap(p);
@@ -2822,7 +2802,7 @@ final class MappeableRunContainerCharIterator implements PeekableCharIterator {
     try {
       return (PeekableCharIterator) super.clone();
     } catch (CloneNotSupportedException e) {
-      return null;// will not happen
+      return null; // will not happen
     }
   }
 
@@ -2863,7 +2843,7 @@ final class MappeableRunContainerCharIterator implements PeekableCharIterator {
 
   @Override
   public void remove() {
-    throw new RuntimeException("Not implemented");// TODO
+    throw new RuntimeException("Not implemented"); // TODO
   }
 
   void wrap(MappeableRunContainer p) {
@@ -2898,9 +2878,7 @@ final class MappeableRunContainerCharIterator implements PeekableCharIterator {
   public char peekNext() {
     return (char) (base + le);
   }
-
 }
-
 
 final class RawMappeableRunContainerCharIterator implements PeekableCharIterator {
   private int pos;
@@ -2911,7 +2889,6 @@ final class RawMappeableRunContainerCharIterator implements PeekableCharIterator
   private MappeableRunContainer parent;
   private char[] vl;
 
-
   RawMappeableRunContainerCharIterator(MappeableRunContainer p) {
     wrap(p);
   }
@@ -2921,7 +2898,7 @@ final class RawMappeableRunContainerCharIterator implements PeekableCharIterator
     try {
       return (PeekableCharIterator) super.clone();
     } catch (CloneNotSupportedException e) {
-      return null;// will not happen
+      return null; // will not happen
     }
   }
 
@@ -2953,7 +2930,6 @@ final class RawMappeableRunContainerCharIterator implements PeekableCharIterator
     return ans;
   }
 
-
   @Override
   public int nextAsInt() {
     int ans = base + le;
@@ -2971,7 +2947,7 @@ final class RawMappeableRunContainerCharIterator implements PeekableCharIterator
 
   @Override
   public void remove() {
-    throw new RuntimeException("Not implemented");// TODO
+    throw new RuntimeException("Not implemented"); // TODO
   }
 
   private void wrap(MappeableRunContainer p) {
@@ -3010,29 +2986,25 @@ final class RawMappeableRunContainerCharIterator implements PeekableCharIterator
   public char peekNext() {
     return (char) (base + le);
   }
-
 }
 
-
-final class RawReverseMappeableRunContainerCharIterator implements CharIterator {
+final class RawReverseMappeableRunContainerCharIterator implements PeekableCharIterator {
   private int pos;
   private int le;
   private int maxlength;
   private int base;
   private char[] vl;
 
-
-
   RawReverseMappeableRunContainerCharIterator(MappeableRunContainer p) {
     wrap(p);
   }
 
   @Override
-  public CharIterator clone() {
+  public PeekableCharIterator clone() {
     try {
-      return (CharIterator) super.clone();
+      return (PeekableCharIterator) super.clone();
     } catch (CloneNotSupportedException e) {
-      return null;// will not happen
+      return null; // will not happen
     }
   }
 
@@ -3080,8 +3052,31 @@ final class RawReverseMappeableRunContainerCharIterator implements CharIterator 
   }
 
   @Override
+  public void advanceIfNeeded(char maxval) {
+    while (base > (maxval)) {
+      pos--;
+      le = 0;
+      if (pos >= 0) {
+        maxlength = getLength(pos);
+        base = getValue(pos);
+      } else {
+        return;
+      }
+    }
+    if (base + maxlength < (maxval)) {
+      return;
+    }
+    le = maxlength + base - (maxval);
+  }
+
+  @Override
+  public char peekNext() {
+    return (char) (base + maxlength - le);
+  }
+
+  @Override
   public void remove() {
-    throw new RuntimeException("Not implemented");// TODO
+    throw new RuntimeException("Not implemented"); // TODO
   }
 
   private void wrap(MappeableRunContainer p) {
@@ -3097,32 +3092,27 @@ final class RawReverseMappeableRunContainerCharIterator implements CharIterator 
       base = getValue(pos);
     }
   }
-
 }
 
-
-final class ReverseMappeableRunContainerCharIterator implements CharIterator {
+final class ReverseMappeableRunContainerCharIterator implements PeekableCharIterator {
   private int pos;
   private int le;
   private int maxlength;
   private int base;
   private MappeableRunContainer parent;
 
-
-  ReverseMappeableRunContainerCharIterator() {
-
-  }
+  ReverseMappeableRunContainerCharIterator() {}
 
   ReverseMappeableRunContainerCharIterator(MappeableRunContainer p) {
     wrap(p);
   }
 
   @Override
-  public CharIterator clone() {
+  public PeekableCharIterator clone() {
     try {
-      return (CharIterator) super.clone();
+      return (PeekableCharIterator) super.clone();
     } catch (CloneNotSupportedException e) {
-      return null;// will not happen
+      return null; // will not happen
     }
   }
 
@@ -3162,8 +3152,31 @@ final class ReverseMappeableRunContainerCharIterator implements CharIterator {
   }
 
   @Override
+  public void advanceIfNeeded(char maxval) {
+    while (base > (maxval)) {
+      pos--;
+      le = 0;
+      if (pos >= 0) {
+        maxlength = parent.getLength(pos);
+        base = parent.getValue(pos);
+      } else {
+        return;
+      }
+    }
+    if (base + maxlength < (maxval)) {
+      return;
+    }
+    le = maxlength + base - (maxval);
+  }
+
+  @Override
+  public char peekNext() {
+    return (char) (base + maxlength - le);
+  }
+
+  @Override
   public void remove() {
-    throw new RuntimeException("Not implemented");// TODO
+    throw new RuntimeException("Not implemented"); // TODO
   }
 
   void wrap(MappeableRunContainer p) {
@@ -3175,5 +3188,4 @@ final class ReverseMappeableRunContainerCharIterator implements CharIterator {
       base = parent.getValue(pos);
     }
   }
-
 }

@@ -1,6 +1,5 @@
 package org.bitlap.roaringbitmap;
 
-
 import static org.bitlap.roaringbitmap.Util.unsignedBinarySearch;
 
 public final class ArrayBatchIterator implements ContainerBatchIterator {
@@ -13,11 +12,11 @@ public final class ArrayBatchIterator implements ContainerBatchIterator {
   }
 
   @Override
-  public int next(int key, int[] buffer) {
+  public int next(int key, int[] buffer, int offset) {
     int consumed = 0;
     char[] data = array.content;
-    while (consumed < buffer.length && index < array.getCardinality()) {
-      buffer[consumed++] = key + (data[index++]);
+    while ((offset + consumed) < buffer.length && index < array.getCardinality()) {
+      buffer[offset + consumed++] = key + (data[index++]);
     }
     return consumed;
   }
@@ -30,7 +29,7 @@ public final class ArrayBatchIterator implements ContainerBatchIterator {
   @Override
   public ContainerBatchIterator clone() {
     try {
-      return (ContainerBatchIterator)super.clone();
+      return (ContainerBatchIterator) super.clone();
     } catch (CloneNotSupportedException e) {
       // won't happen
       throw new IllegalStateException(e);

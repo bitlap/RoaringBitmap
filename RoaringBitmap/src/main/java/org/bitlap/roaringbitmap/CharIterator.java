@@ -10,7 +10,7 @@ package org.bitlap.roaringbitmap;
 public interface CharIterator extends Cloneable {
   /**
    * Creates a copy of the iterator.
-   * 
+   *
    * @return a clone of the current iterator
    */
   CharIterator clone();
@@ -19,7 +19,6 @@ public interface CharIterator extends Cloneable {
    * @return whether there is another value
    */
   boolean hasNext();
-
 
   /**
    * @return next char value
@@ -35,5 +34,4 @@ public interface CharIterator extends Cloneable {
    * If possible, remove the current value
    */
   void remove();
-
 }

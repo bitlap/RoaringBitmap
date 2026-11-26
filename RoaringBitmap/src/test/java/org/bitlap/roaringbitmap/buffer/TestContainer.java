@@ -4,21 +4,25 @@
 
 package org.bitlap.roaringbitmap.buffer;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.bitlap.roaringbitmap.CharIterator;
 
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Sets;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.bitlap.roaringbitmap.CharIterator;
 
+import java.nio.CharBuffer;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.NoSuchElementException;
 import java.util.Set;
-
-import static org.junit.jupiter.api.Assertions.*;
-
+import java.util.stream.IntStream;
 
 /**
  * Various tests on Container and its subclasses, ArrayContainer, RunContainer and BitmapContainer
@@ -27,12 +31,14 @@ import static org.junit.jupiter.api.Assertions.*;
 @Execution(ExecutionMode.CONCURRENT)
 public class TestContainer {
 
-
   @Test
   public void testNames() {
-    assertEquals(new MappeableBitmapContainer().getContainerName(), MappeableContainer.ContainerNames[0]);
-    assertEquals(new MappeableArrayContainer().getContainerName(), MappeableContainer.ContainerNames[1]);
-    assertEquals(new MappeableRunContainer().getContainerName(), MappeableContainer.ContainerNames[2]);
+    assertEquals(
+        new MappeableBitmapContainer().getContainerName(), MappeableContainer.ContainerNames[0]);
+    assertEquals(
+        new MappeableArrayContainer().getContainerName(), MappeableContainer.ContainerNames[1]);
+    assertEquals(
+        new MappeableRunContainer().getContainerName(), MappeableContainer.ContainerNames[2]);
   }
 
   public static boolean checkContent(MappeableContainer c, char[] s) {
@@ -68,7 +74,6 @@ public class TestContainer {
     return !fail;
   }
 
-
   public static MappeableContainer makeContainer(char[] ss) {
     MappeableContainer c = new MappeableArrayContainer();
     for (final char s : ss) {
@@ -76,7 +81,6 @@ public class TestContainer {
     }
     return c;
   }
-
 
   @Test
   public void inotTest1() {
@@ -94,8 +98,6 @@ public class TestContainer {
     assertTrue(checkContent(c, s));
   }
 
-
-
   @Test
   public void inotTest10() {
     System.out.println("inotTest10");
@@ -108,12 +110,26 @@ public class TestContainer {
     final MappeableContainer c1 = c.inot(65190, 65201);
     assertTrue(c1 instanceof MappeableArrayContainer);
     assertEquals(14, c1.getCardinality());
-    assertTrue(checkContent(c1,
-        new char[] {0, 2, 4, (char) 65190, (char) 65191, (char) 65192, (char) 65193,
-            (char) 65194, (char) 65195, (char) 65196, (char) 65197, (char) 65198,
-            (char) 65199, (char) 65200}));
+    assertTrue(
+        checkContent(
+            c1,
+            new char[] {
+              0,
+              2,
+              4,
+              (char) 65190,
+              (char) 65191,
+              (char) 65192,
+              (char) 65193,
+              (char) 65194,
+              (char) 65195,
+              (char) 65196,
+              (char) 65197,
+              (char) 65198,
+              (char) 65199,
+              (char) 65200
+            }));
   }
-
 
   @Test
   public void inotTest10A() {
@@ -126,10 +142,27 @@ public class TestContainer {
     final MappeableContainer c1 = c.inot(65190, 65201);
     assertTrue(c1 instanceof MappeableRunContainer);
     assertEquals(16, c1.getCardinality());
-    assertTrue(checkContent(c1,
-        new char[] {1, 2, 3, 4, 5, (char) 65190, (char) 65191, (char) 65192, (char) 65193,
-            (char) 65194, (char) 65195, (char) 65196, (char) 65197, (char) 65198,
-            (char) 65199, (char) 65200}));
+    assertTrue(
+        checkContent(
+            c1,
+            new char[] {
+              1,
+              2,
+              3,
+              4,
+              5,
+              (char) 65190,
+              (char) 65191,
+              (char) 65192,
+              (char) 65193,
+              (char) 65194,
+              (char) 65195,
+              (char) 65196,
+              (char) 65197,
+              (char) 65198,
+              (char) 65199,
+              (char) 65200
+            }));
   }
 
   @Test
@@ -202,7 +235,6 @@ public class TestContainer {
     assertTrue(checkContent(c, content));
   }
 
-
   @Test
   public void inotTest4A() {
     // Run container, range is partial,
@@ -236,7 +268,6 @@ public class TestContainer {
     c = c.inot(4, 1000); // back, as a bitmap
     assertTrue(c instanceof MappeableBitmapContainer);
     assertTrue(checkContent(c, content));
-
   }
 
   @Test
@@ -260,7 +291,6 @@ public class TestContainer {
     c = c.inot(4, 1000); // back, as a bitmap
     assertTrue(c instanceof MappeableRunContainer);
     assertTrue(checkContent(c, content));
-
   }
 
   @Test
@@ -338,7 +368,6 @@ public class TestContainer {
     assertTrue(c instanceof MappeableArrayContainer);
     assertTrue(checkContent(c, content));
   }
-
 
   // mostly same tests, except for not. (check original unaffected)
   @Test
@@ -464,7 +493,6 @@ public class TestContainer {
       assertTrue(c2.contains((char) i) && !c2.contains((char) (i + 1)));
     }
   }
-
 
   @Test
   public void notTest4() {
@@ -638,7 +666,6 @@ public class TestContainer {
     assertTrue(checkContent(c2, content));
   }
 
-
   @Test
   public void numberOfRuns() {
     char[] positions = {3, 4, 5, 10, 11, 13, 15, 62, 63, 64, 65};
@@ -655,8 +682,6 @@ public class TestContainer {
     assertEquals(rc.numberOfRuns(), ac.numberOfRuns());
     assertEquals(rc.numberOfRuns(), bc.numberOfRuns());
   }
-
-
 
   @Test
   public void rangeOfOnesTest1() {
@@ -680,8 +705,6 @@ public class TestContainer {
     // assertTrue(c instanceof MappeableBitmapContainer);
     assertEquals(35000 - 1000 + 1, c.getCardinality());
   }
-
-
 
   @Test
   public void rangeOfOnesTest2A() {
@@ -741,7 +764,6 @@ public class TestContainer {
     c = c.runOptimize();
     assertEquals(c.getCardinality(), 1);
     assertTrue(c instanceof MappeableArrayContainer);
-
   }
 
   @Test
@@ -751,8 +773,10 @@ public class TestContainer {
     MappeableContainer bc1 = new MappeableBitmapContainer().add(10, 20);
     MappeableContainer bc2 = new MappeableBitmapContainer().add(21, 30);
     MappeableContainer ac1 = new MappeableArrayContainer().add((char) 3).add((char) 79);
-    MappeableContainer ac2 = new MappeableArrayContainer().add((char) 45).add((char) 56).add((char) 109);
-    for (Set<MappeableContainer> test : Sets.powerSet(ImmutableSet.of(rc1, rc2, bc1, bc2, ac1, ac2))) {
+    MappeableContainer ac2 =
+        new MappeableArrayContainer().add((char) 45).add((char) 56).add((char) 109);
+    for (Set<MappeableContainer> test :
+        Sets.powerSet(ImmutableSet.of(rc1, rc2, bc1, bc2, ac1, ac2))) {
       Iterator<MappeableContainer> it = test.iterator();
       if (test.size() == 1) { // compare with self
         MappeableContainer x = it.next();
@@ -828,7 +852,7 @@ public class TestContainer {
     MappeableArrayContainer ac = new MappeableArrayContainer();
     MappeableBitmapContainer bc = new MappeableBitmapContainer();
     MappeableRunContainer rc = new MappeableRunContainer();
-    for (char i : new char[]{0, 2, 17, Short.MAX_VALUE, (char)-3, (char)-1}) {
+    for (char i : new char[] {0, 2, 17, Short.MAX_VALUE, (char) -3, (char) -1}) {
       ac.add(i);
       bc.add(i);
       rc.add(i);
@@ -837,11 +861,82 @@ public class TestContainer {
 
     assertEquals(expected, ac.toString());
     assertEquals(expected, bc.toString());
-    String normalizedRCstr = rc.toString()
-        .replaceAll("\\d+\\]\\[", "")
-        .replace('[', '{')
-        .replaceFirst(",\\d+\\]", "}");
+    String normalizedRCstr =
+        rc.toString().replaceAll("\\d+\\]\\[", "").replace('[', '{').replaceFirst(",\\d+\\]", "}");
     assertEquals(expected, normalizedRCstr);
   }
 
+  private static MappeableContainer containerOfType(int type, int[] values) {
+    // values must be sorted
+    switch (type) {
+      case 0:
+        char[] chars = new char[values.length];
+        for (int i = 0; i < values.length; i++) {
+          chars[i] = (char) values[i];
+        }
+        return new MappeableArrayContainer(CharBuffer.wrap(chars), chars.length);
+      case 1:
+        MappeableContainer bitmap = new MappeableBitmapContainer();
+        for (int v : values) {
+          bitmap = bitmap.add((char) v);
+        }
+        assertTrue(bitmap instanceof MappeableBitmapContainer);
+        return bitmap;
+      default:
+        MappeableContainer run = new MappeableRunContainer();
+        for (int v : values) {
+          run = run.add((char) v);
+        }
+        assertTrue(run instanceof MappeableRunContainer);
+        return run;
+    }
+  }
+
+  private static int[] valuesWith(int[] values, int... extra) {
+    return IntStream.concat(IntStream.of(values), IntStream.of(extra)).sorted().toArray();
+  }
+
+  @Test
+  public void crossTypeEquality() {
+    // from CRoaring's container_comparison_unit.c (generic_equal_test); 0 = array, 1 = bitmap,
+    // 2 = run
+    int[] tens = IntStream.range(0, 100).map(i -> i * 10).toArray();
+    int[] full = IntStream.range(0, 65536).toArray();
+    int[] withoutFirst = IntStream.range(1, 65536).toArray();
+    int[] withoutSecond = IntStream.range(0, 65536).filter(i -> i != 1).toArray();
+    int[] withoutSecondToLast = IntStream.range(0, 65536).filter(i -> i != 65534).toArray();
+    int[] withoutLast = IntStream.range(0, 65535).toArray();
+    for (int t1 = 0; t1 < 3; t1++) {
+      for (int t2 = 0; t2 < 3; t2++) {
+        if (t1 + t2 == 1) {
+          // array and bitmap containers never compare equal: they hold disjoint cardinality ranges
+          // in a well-formed bitmap (CRoaring compares them by content)
+          continue;
+        }
+        String types = t1 + "/" + t2;
+        assertEquals(containerOfType(t1, new int[0]), containerOfType(t2, new int[0]), types);
+        assertEquals(containerOfType(t1, tens), containerOfType(t2, tens), types);
+        MappeableContainer a = containerOfType(t1, valuesWith(tens, 273));
+        MappeableContainer b = containerOfType(t2, tens);
+        assertNotEquals(a, b, types);
+        assertNotEquals(b, a, types);
+        b = containerOfType(t2, valuesWith(tens, 854));
+        assertNotEquals(a, b, types);
+        assertNotEquals(b, a, types);
+        a = containerOfType(t1, valuesWith(tens, 273, 854));
+        b = containerOfType(t2, valuesWith(tens, 273, 854));
+        assertEquals(a, b, types);
+        assertEquals(b, a, types);
+        assertEquals(containerOfType(t1, full), containerOfType(t2, full), types);
+        assertNotEquals(
+            containerOfType(t1, withoutFirst), containerOfType(t2, withoutSecond), types);
+        assertNotEquals(
+            containerOfType(t2, withoutSecond), containerOfType(t1, withoutFirst), types);
+        assertNotEquals(
+            containerOfType(t1, withoutSecondToLast), containerOfType(t2, withoutLast), types);
+        assertNotEquals(
+            containerOfType(t2, withoutLast), containerOfType(t1, withoutSecondToLast), types);
+      }
+    }
+  }
 }

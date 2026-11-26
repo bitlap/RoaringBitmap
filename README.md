@@ -2,11 +2,39 @@ RoaringBitmap
 =============
 [![][license img]][license]
 [![docs-badge][]][docs]
-![Java 11 CI](https://github.com/RoaringBitmap/RoaringBitmap/workflows/Java%2011%20CI/badge.svg)
+
+- [Introduction](#introduction)
+- [When should you use a bitmap?](#when-should-you-use-a-bitmap)
+- [When should you use compressed bitmaps?](#when-should-you-use-compressed-bitmaps)
+- [How does Roaring compare with the alternatives?](#how-does-roaring-compare-with-the-alternatives)
+- [Code sample](#code-sample)
+- [API docs](#api-docs)
+- [Download](#download)
+- [Usage within a Maven project](#usage-within-a-maven-project)
+- [Usage within a gradle project](#usage-within-a-gradle-project)
+- [Scientific Documentation](#scientific-documentation)
+- [Unsigned integers](#unsigned-integers)
+- [Working with memory-mapped bitmaps](#working-with-memory-mapped-bitmaps)
+- [Thread safety](#thread-safety)
+- [Kryo](#kryo)
+- [64-bit integers (long)](#64-bit-integers-long)
+- [Range Bitmaps](#range-bitmaps)
+- [COW Roaring Bitmaps](#copy-on-write-roaringbitmaps)
+- [Prerequisites](#prerequisites)
+- [Usage for RoaringBitmap Developers](#usage-for-roaringbitmap-developers)
+- [IntelliJ and Eclipse](#intellij-and-eclipse)
+- [Contributing](#contributing)
+- [FAQ](#faq)
+- [Benchmark](#benchmark)
+- [Mailing list/discussion group](#mailing-listdiscussion-group)
+- [Funding](#funding)
+
+Introduction
+-------------
 
 | Maven Central for Bitlap RoaringBitmap                                                                     | 中文说明                      | RoaringBitmapX                                                                                              |
 |------------------------------------------------------------------------------------------------------------|---------------------------|-------------------------------------------------------------------------------------------------------------|
-| [![Maven Central](https://img.shields.io/maven-central/v/org.bitlap/RoaringBitmapX)][bitlap-RoaringBitmap] | [中文说明](./README.zh-CN.md) | [![Maven Central](https://img.shields.io/maven-central/v/org.bitlap/RoaringBitmapX)][bitlap-RoaringBitmapX] |
+| [![Maven Central](https://img.shields.io/maven-central/v/org.bitlap/RoaringBitmap)][bitlap-RoaringBitmap] | [中文说明](./README.zh-CN.md) | [![Maven Central](https://img.shields.io/maven-central/v/org.bitlap/RoaringBitmapX)][bitlap-RoaringBitmapX] |
 
 ---
 
@@ -30,6 +58,7 @@ This library is used by
 *   [Apache Hive](http://hive.apache.org),
 *   [Apache Tez](http://tez.apache.org),
 *   [Apache Kylin](http://kylin.io),
+*   [Apache Paimon](https://paimon.apache.org),
 *   [Apache CarbonData](https://carbondata.apache.org),
 *   [Netflix Atlas](https://github.com/Netflix/atlas),
 *   [OpenSearchServer](http://www.opensearchserver.com),
@@ -43,10 +72,30 @@ This library is used by
 *   [SirixDB](https://sirix.io)
 *   [EvitaDB](https://evitadb.io/)
 *   [Apache Iceberg](https://iceberg.apache.org/)
+*   [Apache Pulsar](https://pulsar.apache.org/)
+*   [Apache Flink](https://flink.apache.org/)
+*   [Elasticsearch](https://github.com/elastic/elasticsearch)
+*   [OpenSearch](https://opensearch.org/)
+*   [Trino](https://trino.io/)
+*   [Presto](https://prestodb.io/)
+*   [Delta Lake](https://delta.io/)
+*   [StarRocks](https://www.starrocks.io/)
+*   [Apache Jena](https://jena.apache.org/)
+*   [Apache Fluss](https://fluss.apache.org/)
+*   [Apache Celeborn](https://celeborn.apache.org/)
+*   [Apache Uniffle](https://uniffle.apache.org/)
+*   [XTDB](https://xtdb.com/)
+*   [ClickHouse Java client](https://github.com/ClickHouse/clickhouse-java)
+*   [Neo4j APOC](https://github.com/neo4j/apoc)
+*   [YouTrackDB](https://github.com/JetBrains/youtrackdb)
+*   [PolarDB-X](https://github.com/polardb/polardbx-sql)
+*   [Planetiler](https://github.com/onthegomap/planetiler)
 
+
+The library is mature and has been used in production for many years.
 
 The YouTube SQL Engine, [Google Procella](https://research.google/pubs/pub48388/), uses Roaring bitmaps for indexing. [Apache Lucene](http://lucene.apache.org/) uses  Roaring bitmaps, though they have their own [independent implementation](https://svn.apache.org/viewvc/lucene/dev/branches/branch_5x/lucene/core/src/java/org/apache/lucene/util/RoaringDocIdSet.java?view=markup&pathrev=1629606). Derivatives of Lucene such as Solr and Elastic also use Roaring bitmaps.
-Other platforms such as [Whoosh](https://pypi.python.org/pypi/Whoosh/), [Microsoft Visual Studio Team Services (VSTS)](https://www.visualstudio.com/team-services/) and [Pilosa](https://github.com/pilosa/pilosa) also use Roaring bitmaps with their own implementations. You find Roaring bitmaps in [InfluxDB](https://www.influxdata.com), [Bleve](http://www.blevesearch.com), [Cloud Torrent](https://github.com/jpillora/cloud-torrent), and so forth.
+Other platforms such as [Whoosh](https://pypi.python.org/pypi/Whoosh/), [Microsoft Visual Studio Team Services (VSTS)](https://www.visualstudio.com/team-services/) and [Pilosa](https://github.com/pilosa/pilosa) also use Roaring bitmaps with their own implementations. You find Roaring bitmaps in [InfluxDB](https://www.influxdata.com), [Bleve](http://www.blevesearch.com), [Cloud Torrent](https://github.com/jpillora/cloud-torrent), [Redpanda](https://github.com/redpanda-data/redpanda), and so forth.
 
 
 [There is a serialized format specification for interoperability between implementations](https://github.com/RoaringBitmap/RoaringFormatSpec/).
@@ -60,7 +109,7 @@ This code is licensed under Apache License, Version 2.0 (AL2.0).
 
 
 When should you use a bitmap?
-===================================
+-------------------------------
 
 
 Sets are a fundamental abstraction in
@@ -88,12 +137,12 @@ When the bitset approach is applicable, it can be orders of
 magnitude faster than other possible implementation of a set (e.g., as a hash set)
 while using several times less memory.
 
-However, a bitset, even a compressed one is not always applicable. For example, if 
+However, a bitset, even a compressed one is not always applicable. For example, if
 you have 1000 random-looking integers, then a simple array might be the best representation.
 We refer to this case as the "sparse" scenario.
 
 When should you use compressed bitmaps?
-===================================
+--------------------------
 
 An uncompressed BitSet can use a lot of memory. For example, if you take a BitSet
 and set the bit at position 1,000,000 to true and you have just over 100kB. That is over 100kB
@@ -114,8 +163,7 @@ Keep in mind that random-looking data is usually not compressible. E.g., if you 
 and attempts at compression can be counterproductive.
 
 How does Roaring compare with the alternatives?
-==================================================
-
+------------------------------------------------
 
 Most alternatives to Roaring are part of a larger family of compressed bitmaps that are run-length-encoded
 bitmaps. They identify long runs of 1s or 0s and they represent them with a marker word.
@@ -145,25 +193,10 @@ formats like WAH, EWAH, Concise... Maybe surprisingly, Roaring also generally of
 
 
 
-API docs
----------
-
-http://www.javadoc.io/doc/org.roaringbitmap/RoaringBitmap/
-
-Scientific Documentation
---------------------------
-
-- Daniel Lemire, Owen Kaser, Nathan Kurz, Luca Deri, Chris O'Hara, François Saint-Jacques, Gregory Ssi-Yan-Kai, Roaring Bitmaps: Implementation of an Optimized Software Library, Software: Practice and Experience 48 (4), 2018 [arXiv:1709.07821](https://arxiv.org/abs/1709.07821)
--  Samy Chambi, Daniel Lemire, Owen Kaser, Robert Godin,
-Better bitmap performance with Roaring bitmaps,
-Software: Practice and Experience 46 (5), 2016. [arXiv:1402.6407](http://arxiv.org/abs/1402.6407) This paper used data from http://lemire.me/data/realroaring2014.html
-- Daniel Lemire, Gregory Ssi-Yan-Kai, Owen Kaser, Consistently faster and smaller compressed bitmaps with Roaring, Software: Practice and Experience 46 (11), 2016. [arXiv:1603.06549](http://arxiv.org/abs/1603.06549)
-- Samy Chambi, Daniel Lemire, Robert Godin, Kamel Boukhalfa, Charles Allen, Fangjin Yang, Optimizing Druid with Roaring bitmaps, IDEAS 2016, 2016. http://r-libre.teluq.ca/950/
-
 Code sample
 -------------
 
-```java        
+```java
 import org.bitlap.roaringbitmap.RoaringBitmap;
 
 public class Basic {
@@ -192,7 +225,181 @@ public class Basic {
 }
 ```
 
+You can serialize and deserialize bitmaps:
+
+```Java
+    RoaringBitmap rb = new RoaringBitmap();
+    for (int k = 0; k < 100000; k += 1000) {
+      rb.add(k);
+    }
+    String file1 = "bitmapwithoutruns.bin";
+    try (DataOutputStream out = new DataOutputStream(new FileOutputStream(file1))) {
+      rb.serialize(out);
+    }
+    rb.runOptimize();
+    String file2 = "bitmapwithruns.bin";
+    try (DataOutputStream out = new DataOutputStream(new FileOutputStream(file2))) {
+      rb.serialize(out);
+    }
+    // recover
+    RoaringBitmap rbtest = new RoaringBitmap();
+    try (DataInputStream in = new DataInputStream(new FileInputStream(file1))) {
+      rbtest.deserialize(in);
+      if(!rbtest.validate()) throw new RuntimeException("bug!");
+    }
+```
+
+Observe how, after calling `deserialize`, we call `validate()`: when deserializing
+content from untrusted sources, we recommand calling `validate()` to ensure that the
+content is a valid bitmap. Furthermore, we recommend using hashing to ensure that
+the content has not been tempered with.
+
+This last examples also illustrates the use of `runOptimize()` which is sometimes
+helpful to reduce the size of the bitmaps.
+
+Operations that mutate a bitmap containing run containers (such as `add`, `remove`,
+`flip`, range additions or removals, or `limit`) do not always convert a run container
+back to an array or bitmap container when the runs stop being the most compact encoding.
+In the worst case, the runs of one 65536-value chunk can take about 128 KiB of memory
+where a bitmap container takes 8 KiB. Calling `runOptimize()` again after such mutations
+recovers that space, in memory and once serialized. This applies to `RoaringBitmap`,
+`MutableRoaringBitmap`, `Roaring64Bitmap` and `Roaring64NavigableMap`.
+
 Please see the examples folder for more examples, which you can run with `./gradlew :examples:runAll`, or run a specific one with `./gradlew :examples:runExampleBitmap64`, etc.
+
+API docs
+---------
+
+http://www.javadoc.io/doc/org.roaringbitmap/RoaringBitmap/
+
+
+Download
+---------
+
+You can download releases from github:
+https://github.com/RoaringBitmap/RoaringBitmap/releases
+
+Usage within a Maven project
+---------
+
+### 1. Using JitPack
+
+
+Add the following dependency to your pom.xml file...
+
+```xml
+<dependency>
+    <groupId>com.github.RoaringBitmap.RoaringBitmap</groupId>
+    <artifactId>RoaringBitmap</artifactId>
+    <version>1.6.9</version>
+</dependency>
+```
+
+You may adjust the version number.
+
+Then add the repository to your pom.xml file:
+
+```xml
+<repositories>
+    <repository>
+        <id>jitpack.io</id>
+        <url>https://jitpack.io</url>
+    </repository>
+</repositories>
+```
+See https://github.com/RoaringBitmap/JitPackRoaringBitmapProject for a complete example.
+
+
+### 2. Using Maven Central 
+
+Add the following dependency to your `pom.xml` file inside the `<dependencies>` element...
+
+```xml
+
+<dependency>
+    <groupId>org.roaringbitmap</groupId>
+    <artifactId>RoaringBitmap</artifactId>
+    <version>1.6.9</version>
+</dependency>
+<dependency>
+    <groupId>org.roaringbitmap</groupId>
+    <artifactId>bsi</artifactId>
+    <version>1.6.9</version>
+</dependency>
+```
+
+See https://github.com/RoaringBitmap/CentralRoaringBitmapProject for a complete example.
+
+
+Usage within a gradle project
+------------------
+
+### 1. Using JitPack
+
+Then all you need is to edit your `build.gradle` file like so:
+
+
+```groovy
+plugins {
+    id 'java'
+}
+
+group 'my.awesome.project' // name of your project
+version '1.0-SNAPSHOT' // version of your project
+
+repositories {
+    mavenCentral()
+    maven {
+        url 'https://jitpack.io'
+    }
+}
+
+dependencies {
+    implementation 'org.roaringbitmap:RoaringBitmap:1.6.9'
+    testImplementation 'junit:junit:3.8.1'
+}
+```
+
+
+See https://github.com/RoaringBitmap/JitPackRoaringBitmapProject for a complete example.
+
+
+### 2. Using  Maven Central 
+
+All you need is to edit your `build.gradle` file like so:
+
+```groovy
+plugins {
+    id 'java'
+}
+
+group 'me.project' // name of your project
+version '1.0-SNAPSHOT' // version of your project
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'org.roaringbitmap:RoaringBitmap:1.6.9'
+    implementation 'org.roaringbitmap:bsi:1.6.9'
+    testImplementation 'junit:junit:3.8.1'
+}
+```
+
+See https://github.com/RoaringBitmap/CentralRoaringBitmapProject for a complete example.
+
+
+
+Scientific Documentation
+--------------------------
+
+- Daniel Lemire, Owen Kaser, Nathan Kurz, Luca Deri, Chris O'Hara, François Saint-Jacques, Gregory Ssi-Yan-Kai, Roaring Bitmaps: Implementation of an Optimized Software Library, Software: Practice and Experience 48 (4), 2018 [arXiv:1709.07821](https://arxiv.org/abs/1709.07821)
+-  Samy Chambi, Daniel Lemire, Owen Kaser, Robert Godin,
+Better bitmap performance with Roaring bitmaps,
+Software: Practice and Experience 46 (5), 2016. [arXiv:1402.6407](http://arxiv.org/abs/1402.6407) This paper used data from http://lemire.me/data/realroaring2014.html
+- Daniel Lemire, Gregory Ssi-Yan-Kai, Owen Kaser, Consistently faster and smaller compressed bitmaps with Roaring, Software: Practice and Experience 46 (11), 2016. [arXiv:1603.06549](http://arxiv.org/abs/1603.06549)
+- Samy Chambi, Daniel Lemire, Robert Godin, Kamel Boukhalfa, Charles Allen, Fangjin Yang, Optimizing Druid with Roaring bitmaps, IDEAS 2016, 2016. http://r-libre.teluq.ca/950/
 
 
 Unsigned integers
@@ -262,6 +469,18 @@ in RAM while the actual data is accessed from the ByteBuffer on demand.
         ImmutableRoaringBitmap rrback2 = new ImmutableRoaringBitmap(bb);
 ```
 
+When deserializing from untrusted source, we recommend calling `validate()`
+after deserialization to ensure that the result is a valid bitmap:
+
+```Java
+ImmutableRoaringBitmap rrback1 = new ImmutableRoaringBitmap(bb);
+if(!rrback1.validate()) {
+    // something is wrong, it cannot be a valid bitmap.
+}
+```
+
+Furthermore, we recommend using hashing to ensure that the bitmap has not been tampered with.
+
 Alternatively, we can serialize directly to a `ByteBuffer` with the `serialize(ByteBuffer)` method.
 
 
@@ -270,15 +489,19 @@ generate a RoaringBitmap which lies in RAM. As the name suggest, the
 ImmutableRoaringBitmap itself cannot be modified.
 
 
-This design was inspired by Druid.
+This design was inspired by Apache Druid.
 
 One can find a complete working example in the test file TestMemoryMapping.java.
 
-Note that you should not mix the classes from the org.roaringbitmap package with the classes
+Note that you should not mix the classes from the org.bitlap.roaringbitmap package with the classes
 from the org.bitlap.roaringbitmap.buffer package. They are incompatible. They serialize
-to the same output however. The performance of the code in org.roaringbitmap package is
+to the same output however. The performance of the code in org.bitlap.roaringbitmap package is
 generally superior because there is no overhead due to the use of ByteBuffer instances.
 
+Thread safety
+-----
+
+In general, it is unsafe to access the same bitmaps using different threads--the bitmaps are unsynchronized for performance. Should you want to access a Bitmap from more than one thread, you should provide synchronization. However, you can access an immutable bitmap from multiple threads, as long as you abide by the `ImmutableBitmapDataProvider` interface.
 
 Kryo
 -----
@@ -323,14 +546,14 @@ the most significant 32~bits of  elements
 whereas the values of the tree are 32-bit Roaring bitmaps. The 32-bit Roaring bitmaps represent the least significant
 bits of a set of elements.
 
-The newer `Roaring64Bitmap` approach relies on the ART data structure to hold the key/value pair. The key 
+The newer `Roaring64Bitmap` approach relies on the ART data structure to hold the key/value pair. The key
  is made of the most significant 48~bits of elements whereas the values are 16-bit Roaring containers. It is inspired by
  [The Adaptive Radix Tree: ARTful Indexing for Main-Memory Databases](https://db.in.tum.de/~leis/papers/ART.pdf) by Leis et al. (ICDE '13).
 
 ```java
     import org.bitlap.roaringbitmap.longlong.*;
 
-    
+
     // first Roaring64NavigableMap
     LongBitmapDataProvider r = Roaring64NavigableMap.bitmapOf(1,2,100,1000);
     r.addLong(1234);
@@ -353,12 +576,14 @@ The newer `Roaring64Bitmap` approach relies on the ART data structure to hold th
     b1.and(bitmap2);
 ```
 
-The serialization of 64-bit Roaring bitmaps is specified: see
-https://github.com/RoaringBitmap/RoaringFormatSpec#extention-for-64-bit-implementations
+`Roaring64Bitmap.addOffset(source, offset)` creates an independent bitmap with each
+unsigned 64-bit value increased by a signed `long` offset. Values that would fall
+below zero or above 2^64 - 1 are discarded, not wrapped. The operation works on
+compressed containers; offsets divisible by 65536 avoid splitting containers.
+For example, `Roaring64Bitmap.addOffset(Roaring64Bitmap.bitmapOf(0, 65535, -1), 1)`
+contains `1` and `65536`, while the unsigned maximum (`-1`) is discarded.
 
-However, it is implemented only by `Roaring64NavigableMap`, by switching:
-
-    Roaring64NavigableMap.SERIALIZATION_MODE = Roaring64NavigableMap.SERIALIZATION_MODE_PORTABLE
+Both 64-bit implementations support the [portable format](https://github.com/RoaringBitmap/RoaringFormatSpec#extension-for-64-bit-implementations): `Roaring64Bitmap` through `serializePortable` and `deserializePortable`, and `Roaring64NavigableMap` through `SERIALIZATION_MODE_PORTABLE`.
 
 Range Bitmaps
 -------------
@@ -366,12 +591,12 @@ Range Bitmaps
 `RangeBitmap` is a succinct data structure supporting range queries.
 Each value added to the bitmap is associated with an incremental identifier,
 and queries produce a `RoaringBitmap` of the identifiers associated with values
-that satisfy the query. Every value added to the bitmap is stored separately, 
-so that if a value is added twice, it will be stored twice, and if that value 
+that satisfy the query. Every value added to the bitmap is stored separately,
+so that if a value is added twice, it will be stored twice, and if that value
 is less than some threshold, there will be at least two integers in the resultant
 `RoaringBitmap`.
 
-It is more efficient - in terms of both time and space - to 
+It is more efficient - in terms of both time and space - to
 provide a maximum value. If you don't know the maximum value,
 provide a `Long.MAX_VALUE`. Unsigned order is used like elsewhere in
 the library.
@@ -400,9 +625,21 @@ ByteBuffer buffer = mapBuffer(appender.serializedSizeInBytes());
 appender.serialize(buffer);
 RangeBitmap bitmap = RangeBitmap.map(buffer);
 ```
-
 The serialization format uses little endian byte order.
 
+
+## Copy-on-Write RoaringBitmaps
+
+Enable memory-efficient bitmap modifications with `toMutableRoaringBitmapCopyOnWrite()`. Only copies containers when actually modified, reducing memory usage compared to traditional approaches while maintaining full mutability.
+```java
+// Convert ImmutableRoaringBitmap to mutable with minimal copying
+ImmutableRoaringBitmap immutable = new ImmutableRoaringBitmap(byteBuffer);
+CopyOnWriteRoaringBitmap cowBitmap = immutable.toMutableRoaringBitmapCopyOnWrite();
+
+// Modifications only copy containers when needed
+cowBitmap.add(newValue);    // Only copies affected containers
+cowBitmap.remove(oldValue); // Shares unchanged containers
+```
 Prerequisites
 -------------
 
@@ -411,34 +648,10 @@ Prerequisites
  - Version 0.6.x requires JDK 7 or better
  - Version 0.5.x requires JDK 6 or better
 
-To build the project you need maven (version 3).
 
 
-Download
----------
 
-You can download releases from github:
-https://github.com/RoaringBitmap/RoaringBitmap/releases
-
-Maven repository
-----------------
-If your project depends on roaring, you  can  specify the dependency in the Maven "pom.xml" file:
-
-```xml
-        <dependencies>
-          <dependency>
-            <groupId>org.roaringbitmap</groupId>
-            <artifactId>RoaringBitmap</artifactId>
-            <version>0.9.9</version>
-          </dependency>
-        </dependencies>
-```
-
-where you should replace the version number by the version you require.
-
-[For up-to-date releases, we recommend configuring maven and gradle to depend on the Jitpack repository](https://jitpack.io/#RoaringBitmap/RoaringBitmap). 
-
-Usage
+Usage for RoaringBitmap Developers
 ------
 
 * Get java
@@ -446,25 +659,25 @@ Usage
 * ``./gradlew assemble`` will compile
 * ``./gradlew build`` will compile and run the unit tests
 * ``./gradlew test `` will run the tests
-* ``./gradlew :roaringbitmap:test --tests TestIterators.testIndexIterator4`` runs just the test `TestIterators.testIndexIterator4`; `./gradlew -i :roaringbitmap:test --tests TestRoaringBitmap.issue623` runs just the test `issue623` in the class ` TestRoaringBitmap` while printing out to the console.
+* ``./gradlew :RoaringBitmap:test --tests TestIterators.testIndexIterator4`` runs just the test `TestIterators.testIndexIterator4`; `./gradlew -i :RoaringBitmap:test --tests TestRoaringBitmap.issue623` runs just the test `issue623` in the class ` TestRoaringBitmap` while printing out to the console.
 * ``./gradlew  bsi:test --tests BufferBSITest.testEQ``  run just the test `BufferBSITest.testEQ` in the `bsi` submodule
-* ``./gradlew checkstyleMain`` will check that you abide by the code style and that the code compiles. We enforce a strict style so that there is no debate as to the proper way to format the code.
 
 
 IntelliJ and Eclipse
 --------
 
-If you plan to contribute to RoaringBitmap, you can have load
+If you plan to contribute to RoaringBitmap, you can load
 it up in your favorite IDE.
 - For IntelliJ, in the IDE create a new project, possibly from existing sources, choose import, gradle.
-- For Eclipse: File, Import, Existing Gradle Projects, Select RoaringBitmap on my disk
+- For Eclipse: File, Import, Existing Gradle Projects, Select RoaringBitmap from your disk.
 
 Contributing
 ------------
 
-Contributions are invited. We enforce the Google Java style.
-Please run  ``./gradlew checkstyleMain`` on your code before submitting
-a patch.
+Contributions are invited. We use the Google Java style (see `roaring_google_checks.xml`). It can be applied
+automatically to your code with `./gradlew spotlessApply`
+
+Please do not reformat the code needlessly (especially on comments/javadoc).
 
 FAQ
 ----
@@ -518,11 +731,16 @@ application, you might be better served with a conventional bitset (e.g., Java's
 Benchmark
 -----------
 
-To run JMH benchmarks, use the following command:
+To run JMH benchmarks, use the following commands:
 
-         $ ./gradlew jmhJar
+         $ ./gradlew jmh::shadowJar
+         $ java -jar jmh/build/libs/benchmarks.jar
 
-You can also run specific benchmarks...
+You can also run a specific benchmark:
+
+         $ java -jar jmh/build/libs/benchmarks.jar 'org.bitlap.roaringbitmap.aggregation.and.identical.*'
+
+If you have a bash shell, you can also run our script which automatically builds and run specific tests...
 
          $ ./jmh/run.sh 'org.bitlap.roaringbitmap.aggregation.and.identical.*'
 
@@ -530,7 +748,8 @@ You can also run specific benchmarks...
 Mailing list/discussion group
 -----------------------------
 
-https://groups.google.com/forum/#!forum/roaring-bitmaps
+https://groups.google.com/g/roaring-bitmaps
+
 
 Funding
 ----------
@@ -539,7 +758,7 @@ This work was supported by NSERC grant number 26143.
 
 
 
-[maven img]:https://maven-badges.herokuapp.com/maven-central/org.roaringbitmap/RoaringBitmap/badge.svg
+[maven img]:https://img.shields.io/maven-central/v/org.roaringbitmap/RoaringBitmap
 [maven]:http://search.maven.org/#search%7Cga%7C1%7Cg%3A%22org.roaringbitmap%22%20
 
 [license]:LICENSE-2.0.txt

@@ -1,20 +1,24 @@
 package org.bitlap.roaringbitmap;
 
+import java.io.DataInput;
+import java.io.IOException;
+import java.io.ObjectInput;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 /**
  * This extends {@link RoaringBitmap} to provide better performance for .rank and .select
  * operations, at the cost of maintain a cache of cardinalities.
- * 
+ *
  * On {@link RoaringBitmap#select(int)} and {@link RoaringBitmap#rank(int)} operations,
  * {@link RoaringBitmap} needs to iterate along all underlying buckets to cumulate their
  * cardinalities. This may lead to sub-optimal performance for application doing a large amount of
  * .rank/.select over read-only {@link RoaringBitmap}, especially if the {@link RoaringBitmap} holds
  * a large number of underlying buckets.
- * 
+ *
  * This implementation will discard the cache of cardinality on any write operations, and it will
  * memoize the computed cardinalities on any .rank or .select operation
- * 
+ *
  * @author Benoit Lacelle
  *
  */
@@ -148,6 +152,76 @@ public class FastRankRoaringBitmap extends RoaringBitmap {
     super.xor(x2);
   }
 
+  @Override
+  public void addN(final int[] dat, final int offset, final int n) {
+    resetCache();
+    super.addN(dat, offset, n);
+  }
+
+  @Override
+  public void orNot(final RoaringBitmap other, long rangeEnd) {
+    resetCache();
+    super.orNot(other, rangeEnd);
+  }
+
+  @Override
+  public void append(char key, Container container) {
+    resetCache();
+    super.append(key, container);
+  }
+
+  @Override
+  public void deserialize(DataInput in, byte[] buffer) throws IOException {
+    resetCache();
+    super.deserialize(in, buffer);
+  }
+
+  @Override
+  public void deserialize(DataInput in) throws IOException {
+    resetCache();
+    super.deserialize(in);
+  }
+
+  @Override
+  public void deserialize(ByteBuffer bbf) throws IOException {
+    resetCache();
+    super.deserialize(bbf);
+  }
+
+  @Override
+  public void readExternal(ObjectInput in) throws IOException {
+    resetCache();
+    super.readExternal(in);
+  }
+
+  @Override
+  protected void lazyor(final RoaringBitmap x2) {
+    resetCache();
+    super.lazyor(x2);
+  }
+
+  @Override
+  protected void naivelazyor(RoaringBitmap x2) {
+    resetCache();
+    super.naivelazyor(x2);
+  }
+
+  @Override
+  protected void repairAfterLazy() {
+    resetCache();
+    super.repairAfterLazy();
+  }
+
+  @Override
+  public RoaringBitmap clone() {
+    final FastRankRoaringBitmap x = (FastRankRoaringBitmap) super.clone();
+    // The clone needs its own cache: preComputeCardinalities rewrites the array in place
+    if (highToCumulatedCardinality != null) {
+      x.highToCumulatedCardinality = highToCumulatedCardinality.clone();
+    }
+    return x;
+  }
+
   /**
    * On any .rank or .select operation, we pre-compute all cumulated cardinalities. It will enable
    * using a binary-search to spot the relevant underlying bucket. We may prefer to cache
@@ -168,8 +242,9 @@ public class FastRankRoaringBitmap extends RoaringBitmap {
         highToCumulatedCardinality[0] = highLowContainer.getContainerAtIndex(0).getCardinality();
 
         for (int i = 1; i < highToCumulatedCardinality.length; i++) {
-          highToCumulatedCardinality[i] = highToCumulatedCardinality[i - 1]
-              + highLowContainer.getContainerAtIndex(i).getCardinality();
+          highToCumulatedCardinality[i] =
+              highToCumulatedCardinality[i - 1]
+                  + highLowContainer.getContainerAtIndex(i).getCardinality();
         }
       }
 
@@ -187,8 +262,9 @@ public class FastRankRoaringBitmap extends RoaringBitmap {
 
     char xhigh = Util.highbits(x);
 
-    int index = Util.hybridUnsignedBinarySearch(this.highLowContainer.keys, 0,
-        this.highLowContainer.size(), xhigh);
+    int index =
+        Util.hybridUnsignedBinarySearch(
+            this.highLowContainer.keys, 0, this.highLowContainer.size(), xhigh);
 
     boolean hasBitmapOnIdex;
     if (index < 0) {
@@ -228,7 +304,7 @@ public class FastRankRoaringBitmap extends RoaringBitmap {
       return this.last();
     } else if (j > maxCardinality) {
       throw new IllegalArgumentException(
-              "select " + j + " when the cardinality is " + this.getCardinality());
+          "select " + j + " when the cardinality is " + this.getCardinality());
     }
 
     int index = Arrays.binarySearch(highToCumulatedCardinality, j);
@@ -257,14 +333,12 @@ public class FastRankRoaringBitmap extends RoaringBitmap {
     }
 
     int keycontrib = this.highLowContainer.getKeyAtIndex(fixedIndex) << 16;
-    int lowcontrib = (
-        this.highLowContainer.getContainerAtIndex(fixedIndex).select((int) leftover));
+    int lowcontrib = (this.highLowContainer.getContainerAtIndex(fixedIndex).select((int) leftover));
     int value = lowcontrib + keycontrib;
-
 
     return value;
   }
-  
+
   @Override
   public long getLongSizeInBytes() {
     long size = 8;
@@ -309,14 +383,13 @@ public class FastRankRoaringBitmap extends RoaringBitmap {
     @Override
     public PeekableIntRankIterator clone() {
       try {
-        FastRoaringIntRankIterator x =
-            (FastRoaringIntRankIterator) super.clone();
+        FastRoaringIntRankIterator x = (FastRoaringIntRankIterator) super.clone();
         if (this.iter != null) {
           x.iter = this.iter.clone();
         }
         return x;
       } catch (CloneNotSupportedException e) {
-        return null;// will not happen
+        return null; // will not happen
       }
     }
 
@@ -337,8 +410,11 @@ public class FastRankRoaringBitmap extends RoaringBitmap {
 
     private void nextContainer() {
       if (pos < FastRankRoaringBitmap.this.highLowContainer.size()) {
-        iter = FastRankRoaringBitmap.this.highLowContainer.getContainerAtIndex(pos)
-                                                          .getCharRankIterator();
+        iter =
+            FastRankRoaringBitmap.this
+                .highLowContainer
+                .getContainerAtIndex(pos)
+                .getCharRankIterator();
         hs = FastRankRoaringBitmap.this.highLowContainer.getKeyAtIndex(pos) << 16;
       }
     }

@@ -13,17 +13,6 @@ buildscript {
 // files with Java 8 compatibility
 apply(plugin = "org.javamodularity.moduleplugin")
 
-// Work around
-// https://github.com/java9-modularity/gradle-modules-plugin/issues/220
-// by excluding module-info.class from non-executable JARs.
-tasks.named<Jar>("javadocJar") {
-    exclude("module-info.class")
-}
-
-tasks.named<Jar>("sourcesJar") {
-    exclude("module-info.class")
-}
-
 // Unset Java 8 release applied from root project to allow modularity plugin to
 // control the class file versions.
 tasks.named<JavaCompile>("compileJava") {
@@ -94,9 +83,16 @@ tasks.named<Jar>("jar") {
     dependsOn(tasks.named("compileJava11Java"))
 }
 
+tasks.named<Jar>("sourcesJar") {
+    dependsOn(tasks.named("compileModuleInfoJava"))
+}
+
+tasks.named<Jar>("javadocJar") {
+    dependsOn(tasks.named("compileModuleInfoJava"))
+}
+
 tasks.test {
     systemProperty("kryo.unsafe", "false")
-    mustRunAfter(tasks.checkstyleMain)
     useJUnitPlatform()
     failFast = true
 

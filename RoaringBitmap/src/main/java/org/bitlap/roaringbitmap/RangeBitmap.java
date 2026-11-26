@@ -1,5 +1,10 @@
 package org.bitlap.roaringbitmap;
 
+import static java.nio.ByteOrder.LITTLE_ENDIAN;
+import static org.bitlap.roaringbitmap.Util.cardinalityInBitmapRange;
+import static org.bitlap.roaringbitmap.Util.resetBitmapRange;
+import static org.bitlap.roaringbitmap.Util.setBitmapRange;
+
 import org.bitlap.roaringbitmap.buffer.MappeableArrayContainer;
 import org.bitlap.roaringbitmap.buffer.MappeableBitmapContainer;
 import org.bitlap.roaringbitmap.buffer.MappeableContainer;
@@ -11,11 +16,6 @@ import java.nio.LongBuffer;
 import java.util.Arrays;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
-
-import static java.nio.ByteOrder.LITTLE_ENDIAN;
-import static org.bitlap.roaringbitmap.Util.cardinalityInBitmapRange;
-import static org.bitlap.roaringbitmap.Util.resetBitmapRange;
-import static org.bitlap.roaringbitmap.Util.setBitmapRange;
 
 /**
  * A 2D bitmap which associates values with a row index and can perform range queries.
@@ -36,9 +36,8 @@ public final class RangeBitmap {
    * @param bufferSupplier provides ByteBuffers.
    * @return an appender.
    */
-  public static Appender appender(long maxValue,
-                                  IntFunction<ByteBuffer> bufferSupplier,
-                                  Consumer<ByteBuffer> cleaner) {
+  public static Appender appender(
+      long maxValue, IntFunction<ByteBuffer> bufferSupplier, Consumer<ByteBuffer> cleaner) {
     return new Appender(maxValue, bufferSupplier, cleaner);
   }
 
@@ -50,9 +49,8 @@ public final class RangeBitmap {
    * @return an appender.
    */
   public static Appender appender(long maxValue) {
-    return appender(maxValue,
-        capacity -> ByteBuffer.allocate(capacity).order(LITTLE_ENDIAN), b -> {
-        });
+    return appender(
+        maxValue, capacity -> ByteBuffer.allocate(capacity).order(LITTLE_ENDIAN), b -> {});
   }
 
   /**
@@ -66,8 +64,8 @@ public final class RangeBitmap {
     ByteBuffer source = buffer.slice().order(LITTLE_ENDIAN);
     int cookie = source.getChar();
     if (cookie != COOKIE) {
-      throw new InvalidRoaringFormat("invalid cookie for range bitmap (expected "
-          + COOKIE + " but got " + cookie + ")");
+      throw new InvalidRoaringFormat(
+          "invalid cookie for range bitmap (expected " + COOKIE + " but got " + cookie + ")");
     }
     int base = source.get() & 0xFF;
     if (base != 2) {
@@ -75,13 +73,18 @@ public final class RangeBitmap {
     }
     int sliceCount = source.get() & 0xFF;
     int maxKey = source.getChar();
-    long mask = sliceCount == 64 ? -1L : (1L << sliceCount) - 1;
+    long mask = -1L >>> (64 - sliceCount);
     byte bytesPerMask = (byte) ((sliceCount + 7) >>> 3);
     long maxRid = source.getInt() & 0xFFFFFFFFL;
     int masksOffset = source.position();
     int containersOffset = masksOffset + maxKey * bytesPerMask;
-    return new RangeBitmap(mask, maxRid, (ByteBuffer) source.position(buffer.position()),
-        masksOffset, containersOffset, bytesPerMask);
+    return new RangeBitmap(
+        mask,
+        maxRid,
+        (ByteBuffer) source.position(buffer.position()),
+        masksOffset,
+        containersOffset,
+        bytesPerMask);
   }
 
   private final ByteBuffer buffer;
@@ -91,8 +94,13 @@ public final class RangeBitmap {
   private final long max;
   private final byte bytesPerMask;
 
-  RangeBitmap(long mask, long max, ByteBuffer buffer, int masksOffset, int containersOffset,
-              byte bytesPerMask) {
+  RangeBitmap(
+      long mask,
+      long max,
+      ByteBuffer buffer,
+      int masksOffset,
+      int containersOffset,
+      byte bytesPerMask) {
     this.mask = mask;
     this.max = max;
     this.buffer = buffer;
@@ -116,6 +124,27 @@ public final class RangeBitmap {
       return gte(min);
     }
     return new DoubleEvaluation().compute(min - 1, max);
+  }
+
+  /**
+   * Returns a RoaringBitmap of rows which have a value in between the thresholds intersected with the context.
+   *
+   * @param min the inclusive minimum value.
+   * @param max the inclusive maximum value.
+   * @param context to be intersected with.
+   * @return a bitmap of matching rows.
+   */
+  public RoaringBitmap between(long min, long max, RoaringBitmap context) {
+    if (min == 0 || Long.numberOfLeadingZeros(min) < Long.numberOfLeadingZeros(mask)) {
+      return lte(max, context);
+    }
+    if (Long.numberOfLeadingZeros(max) < Long.numberOfLeadingZeros(mask)) {
+      return gte(min, context);
+    }
+    if (context.isEmpty()) {
+      return new RoaringBitmap();
+    }
+    return new DoubleEvaluation().compute(min - 1, max, context);
   }
 
   /**
@@ -149,6 +178,9 @@ public final class RangeBitmap {
     }
     if (Long.numberOfLeadingZeros(max) < Long.numberOfLeadingZeros(mask)) {
       return gteCardinality(min, context);
+    }
+    if (context.isEmpty()) {
+      return 0L;
     }
     return new DoubleEvaluation().count(min - 1, max, context);
   }
@@ -468,9 +500,7 @@ public final class RangeBitmap {
       for (int prefix = 0; prefix <= maxContextKey && remaining > 0; prefix++) {
         long containerMask = getContainerMask(buffer, mPos, mask, bytesPerMask);
         if (prefix < contextArray.keys[contextPos]) {
-          for (int i = 0; i < Long.bitCount(containerMask); i++) {
-            skipContainer();
-          }
+          skipContainers(containerMask);
         } else {
           int limit = Math.min((int) remaining, 0x10000);
           evaluateHorizontalSlicePoint(limit, value, containerMask);
@@ -479,13 +509,14 @@ public final class RangeBitmap {
             empty = false;
           }
           if (!empty) {
-            Container toAppend = new BitmapContainer(bits, -1)
+            Container toAppend =
+                new BitmapContainer(bits, -1)
                     .iand(contextArray.values[contextPos])
                     .repairAfterLazy()
                     .runOptimize();
             if (!toAppend.isEmpty()) {
-              output.append((char) prefix,
-                      toAppend instanceof BitmapContainer ? toAppend.clone() : toAppend);
+              output.append(
+                  (char) prefix, toAppend instanceof BitmapContainer ? toAppend.clone() : toAppend);
             }
           }
           contextPos++;
@@ -532,9 +563,7 @@ public final class RangeBitmap {
         int limit = Math.min(0x10000, (int) remaining);
         long containerMask = getContainerMask(buffer, mPos, mask, bytesPerMask);
         if (prefix < contextArray.keys[contextPos]) {
-          for (int i = 0; i < Long.bitCount(containerMask); i++) {
-            skipContainer();
-          }
+          skipContainers(containerMask);
         } else {
           evaluateHorizontalSlicePoint(limit, threshold, containerMask);
           if (negate) {
@@ -596,9 +625,7 @@ public final class RangeBitmap {
       for (int prefix = 0; prefix <= maxContextKey && remaining > 0; prefix++) {
         long containerMask = getContainerMask(buffer, mPos, mask, bytesPerMask);
         if (prefix < contextArray.keys[contextPos]) {
-          for (int i = 0; i < Long.bitCount(containerMask); i++) {
-            skipContainer();
-          }
+          skipContainers(containerMask);
         } else {
           evaluateHorizontalSliceRange(remaining, threshold, containerMask);
           if (!upper) {
@@ -606,13 +633,14 @@ public final class RangeBitmap {
             empty = false;
           }
           if (!empty) {
-            Container toAppend = new BitmapContainer(bits, -1)
-                .iand(contextArray.values[contextPos])
-                .repairAfterLazy()
-                .runOptimize();
+            Container toAppend =
+                new BitmapContainer(bits, -1)
+                    .iand(contextArray.values[contextPos])
+                    .repairAfterLazy()
+                    .runOptimize();
             if (!toAppend.isEmpty()) {
-              output.append((char) prefix,
-                  toAppend instanceof BitmapContainer ? toAppend.clone() : toAppend);
+              output.append(
+                  (char) prefix, toAppend instanceof BitmapContainer ? toAppend.clone() : toAppend);
             }
           }
           contextPos++;
@@ -658,15 +686,16 @@ public final class RangeBitmap {
       for (int prefix = 0; prefix <= maxContextKey && remaining > 0; prefix++) {
         long containerMask = getContainerMask(buffer, mPos, mask, bytesPerMask);
         if (prefix < contextArray.keys[contextPos]) {
-          for (int i = 0; i < Long.bitCount(containerMask); i++) {
-            skipContainer();
-          }
+          skipContainers(containerMask);
         } else {
           evaluateHorizontalSliceRange(remaining, threshold, containerMask);
           Container container = contextArray.values[contextPos];
-          int cardinality = upper
-              ? container.andCardinality(new BitmapContainer(bits, -1))
-              : container.andNot(new BitmapContainer(bits, -1).repairAfterLazy()).getCardinality();
+          int cardinality =
+              upper
+                  ? container.andCardinality(new BitmapContainer(bits, -1))
+                  : container
+                      .andNot(new BitmapContainer(bits, -1).repairAfterLazy())
+                      .getCardinality();
           count += cardinality;
           contextPos++;
         }
@@ -679,7 +708,7 @@ public final class RangeBitmap {
     private void evaluateHorizontalSliceRange(long remaining, long threshold, long containerMask) {
       // most significant absent bit in the threshold for which there is no container;
       // everything before this is wasted work, so we just skip over the containers
-      int skip = 64 - Long.numberOfLeadingZeros(((~threshold & ~containerMask) & mask));
+      int skip = 64 - Long.numberOfLeadingZeros((~(threshold | containerMask) & mask));
       int slice = 0;
       if (skip > 0) {
         for (; slice < skip; ++slice) {
@@ -783,35 +812,40 @@ public final class RangeBitmap {
       int size = buffer.getChar(position) & 0xFFFF;
       position += Character.BYTES;
       switch (type) {
-        case ARRAY: {
-          int skip = size << 1;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position)).asCharBuffer()
-              .limit(skip >>> 1);
-          MappeableArrayContainer array = new MappeableArrayContainer(cb, size);
-          array.andInto(bits);
-          position += skip;
-        }
-        break;
-        case BITMAP: {
-          LongBuffer lb = (LongBuffer) ((ByteBuffer) buffer.position(position)).asLongBuffer()
-              .limit(1024);
-          MappeableBitmapContainer bitmap = new MappeableBitmapContainer(lb, size);
-          bitmap.andInto(bits);
-          position += BITMAP_SIZE;
-        }
-        break;
-        case RUN: {
-          int skip = size << 2;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position)).asCharBuffer()
-              .limit(skip >>> 1);
-          MappeableRunContainer run = new MappeableRunContainer(cb, size);
-          run.andInto(bits);
-          position += skip;
-        }
-        break;
+        case ARRAY:
+          {
+            int skip = size << 1;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position)).asCharBuffer().limit(skip >>> 1);
+            MappeableArrayContainer array = new MappeableArrayContainer(cb, size);
+            array.andInto(bits);
+            position += skip;
+          }
+          break;
+        case BITMAP:
+          {
+            LongBuffer lb =
+                (LongBuffer) ((ByteBuffer) buffer.position(position)).asLongBuffer().limit(1024);
+            MappeableBitmapContainer bitmap = new MappeableBitmapContainer(lb, size);
+            bitmap.andInto(bits);
+            position += BITMAP_SIZE;
+          }
+          break;
+        case RUN:
+          {
+            int skip = size << 2;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position)).asCharBuffer().limit(skip >>> 1);
+            MappeableRunContainer run = new MappeableRunContainer(cb, size);
+            run.andInto(bits);
+            position += skip;
+          }
+          break;
         default:
-          throw new IllegalStateException("Unknown type " + type
-              + " (this is a bug, please report it.)");
+          throw new IllegalStateException(
+              "Unknown type " + type + " (this is a bug, please report it.)");
       }
     }
 
@@ -821,35 +855,40 @@ public final class RangeBitmap {
       int size = buffer.getChar(position) & 0xFFFF;
       position += Character.BYTES;
       switch (type) {
-        case ARRAY: {
-          int skip = size << 1;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position)).asCharBuffer()
-              .limit(skip >>> 1);
-          MappeableArrayContainer array = new MappeableArrayContainer(cb, size);
-          array.orInto(bits);
-          position += skip;
-        }
-        break;
-        case BITMAP: {
-          LongBuffer lb = (LongBuffer) ((ByteBuffer) buffer.position(position)).asLongBuffer()
-              .limit(1024);
-          MappeableBitmapContainer bitmap = new MappeableBitmapContainer(lb, size);
-          bitmap.orInto(bits);
-          position += BITMAP_SIZE;
-        }
-        break;
-        case RUN: {
-          int skip = size << 2;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position)).asCharBuffer()
-              .limit(skip >>> 1);
-          MappeableRunContainer run = new MappeableRunContainer(cb, size);
-          run.orInto(bits);
-          position += skip;
-        }
-        break;
+        case ARRAY:
+          {
+            int skip = size << 1;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position)).asCharBuffer().limit(skip >>> 1);
+            MappeableArrayContainer array = new MappeableArrayContainer(cb, size);
+            array.orInto(bits);
+            position += skip;
+          }
+          break;
+        case BITMAP:
+          {
+            LongBuffer lb =
+                (LongBuffer) ((ByteBuffer) buffer.position(position)).asLongBuffer().limit(1024);
+            MappeableBitmapContainer bitmap = new MappeableBitmapContainer(lb, size);
+            bitmap.orInto(bits);
+            position += BITMAP_SIZE;
+          }
+          break;
+        case RUN:
+          {
+            int skip = size << 2;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position)).asCharBuffer().limit(skip >>> 1);
+            MappeableRunContainer run = new MappeableRunContainer(cb, size);
+            run.orInto(bits);
+            position += skip;
+          }
+          break;
         default:
-          throw new IllegalStateException("Unknown type " + type
-              + " (this is a bug, please report it.)");
+          throw new IllegalStateException(
+              "Unknown type " + type + " (this is a bug, please report it.)");
       }
     }
 
@@ -859,35 +898,40 @@ public final class RangeBitmap {
       int size = buffer.getChar(position) & 0xFFFF;
       position += Character.BYTES;
       switch (type) {
-        case ARRAY: {
-          int skip = size << 1;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position)).asCharBuffer()
-                  .limit(skip >>> 1);
-          MappeableArrayContainer array = new MappeableArrayContainer(cb, size);
-          array.removeFrom(bits);
-          position += skip;
-        }
-        break;
-        case BITMAP: {
-          LongBuffer lb = (LongBuffer) ((ByteBuffer) buffer.position(position)).asLongBuffer()
-                  .limit(1024);
-          MappeableBitmapContainer bitmap = new MappeableBitmapContainer(lb, size);
-          bitmap.removeFrom(bits);
-          position += BITMAP_SIZE;
-        }
-        break;
-        case RUN: {
-          int skip = size << 2;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position)).asCharBuffer()
-                  .limit(skip >>> 1);
-          MappeableRunContainer run = new MappeableRunContainer(cb, size);
-          run.removeFrom(bits);
-          position += skip;
-        }
-        break;
+        case ARRAY:
+          {
+            int skip = size << 1;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position)).asCharBuffer().limit(skip >>> 1);
+            MappeableArrayContainer array = new MappeableArrayContainer(cb, size);
+            array.removeFrom(bits);
+            position += skip;
+          }
+          break;
+        case BITMAP:
+          {
+            LongBuffer lb =
+                (LongBuffer) ((ByteBuffer) buffer.position(position)).asLongBuffer().limit(1024);
+            MappeableBitmapContainer bitmap = new MappeableBitmapContainer(lb, size);
+            bitmap.removeFrom(bits);
+            position += BITMAP_SIZE;
+          }
+          break;
+        case RUN:
+          {
+            int skip = size << 2;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position)).asCharBuffer().limit(skip >>> 1);
+            MappeableRunContainer run = new MappeableRunContainer(cb, size);
+            run.removeFrom(bits);
+            position += skip;
+          }
+          break;
         default:
-          throw new IllegalStateException("Unknown type " + type
-                  + " (this is a bug, please report it.)");
+          throw new IllegalStateException(
+              "Unknown type " + type + " (this is a bug, please report it.)");
       }
     }
 
@@ -898,6 +942,12 @@ public final class RangeBitmap {
         position += 3 + BITMAP_SIZE;
       } else {
         position += 3 + (size << (type == RUN ? 2 : 1));
+      }
+    }
+
+    private void skipContainers(long mask) {
+      for (int i = 0; i < Long.bitCount(mask); i++) {
+        skipContainer();
       }
     }
   }
@@ -929,7 +979,7 @@ public final class RangeBitmap {
               bits = low.bits;
             } else {
               bits = low.bits;
-              for (int i = 0; i < bits.length & i < high.bits.length; i++) {
+              for (int i = 0; i < Math.min(bits.length, high.bits.length); i++) {
                 bits[i] &= high.bits[i];
               }
             }
@@ -940,6 +990,54 @@ public final class RangeBitmap {
           }
         }
         key++;
+        remaining -= 0x10000;
+        mPos += bytesPerMask;
+      }
+      return new RoaringBitmap(output);
+    }
+
+    public RoaringBitmap compute(long lower, long upper, RoaringBitmap context) {
+      RoaringArray output = new RoaringArray();
+      long remaining = max;
+      int mPos = masksOffset;
+      RoaringArray contextArray = context.highLowContainer;
+      int contextPos = 0;
+      int maxContextKey = contextArray.keys[contextArray.size - 1];
+      for (int prefix = 0; prefix <= maxContextKey && remaining > 0; prefix++) {
+        long containerMask = getContainerMask(buffer, mPos, mask, bytesPerMask);
+        if (prefix < contextArray.keys[contextPos]) {
+          for (int i = 0; i < Long.bitCount(containerMask); i++) {
+            skipContainer();
+          }
+        } else {
+          evaluateHorizontalSlice(containerMask, remaining, lower, upper);
+          if (!low.empty && !high.empty) {
+            char key = contextArray.keys[contextPos];
+            Container container = contextArray.values[contextPos];
+            if (low.full && high.full) {
+              output.append(key, container.clone());
+            } else {
+              final long[] bits;
+              if (low.full) {
+                bits = high.bits;
+              } else if (high.full) {
+                bits = low.bits;
+              } else {
+                bits = low.bits;
+                for (int i = 0; i < Math.min(bits.length, high.bits.length); i++) {
+                  bits[i] &= high.bits[i];
+                }
+              }
+              Container toAppend =
+                  new BitmapContainer(bits, -1).repairAfterLazy().iand(container).runOptimize();
+              if (!toAppend.isEmpty()) {
+                output.append(
+                    key, toAppend instanceof BitmapContainer ? toAppend.clone() : toAppend);
+              }
+            }
+          }
+          contextPos++;
+        }
         remaining -= 0x10000;
         mPos += bytesPerMask;
       }
@@ -963,7 +1061,7 @@ public final class RangeBitmap {
             } else if (high.full) {
               count += cardinalityInBitmapRange(low.bits, 0, remainder);
             } else {
-              for (int i = 0; i < low.bits.length & i < high.bits.length; i++) {
+              for (int i = 0; i < Math.min(low.bits.length, high.bits.length); i++) {
                 high.bits[i] &= low.bits[i];
               }
               count += cardinalityInBitmapRange(high.bits, 0, remainder);
@@ -1001,13 +1099,14 @@ public final class RangeBitmap {
               } else if (high.full) {
                 count += new BitmapContainer(low.bits, -1).andCardinality(container);
               } else {
-                for (int i = 0; i < low.bits.length & i < high.bits.length; i++) {
+                for (int i = 0; i < Math.min(low.bits.length, high.bits.length); i++) {
                   high.bits[i] &= low.bits[i];
                 }
                 count += new BitmapContainer(high.bits, -1).andCardinality(container);
               }
             }
           }
+          contextPos++;
         }
         remaining -= 0x10000;
         mPos += bytesPerMask;
@@ -1015,17 +1114,17 @@ public final class RangeBitmap {
       return count;
     }
 
-    private void evaluateHorizontalSlice(long containerMask, long remaining, long lower,
-                                         long upper) {
+    private void evaluateHorizontalSlice(
+        long containerMask, long remaining, long lower, long upper) {
       // most significant absent bit in the threshold for which there is no container;
       // everything before this is wasted work, so we just skip over the containers
-      int skipLow = 64 - Long.numberOfLeadingZeros(((~lower & ~containerMask) & mask));
+      int skipLow = 64 - Long.numberOfLeadingZeros((~(lower | containerMask) & mask));
       if (skipLow == 64) {
         lower = 0L;
       } else if (skipLow > 0) {
         lower &= -(1L << skipLow);
       }
-      int skipHigh = 64 - Long.numberOfLeadingZeros(((~upper & ~containerMask) & mask));
+      int skipHigh = 64 - Long.numberOfLeadingZeros((~(upper | containerMask) & mask));
       if (skipHigh == 64) {
         upper = 0L;
       } else if (skipHigh > 0) {
@@ -1083,38 +1182,43 @@ public final class RangeBitmap {
       int size = buffer.getChar(position) & 0xFFFF;
       position += Character.BYTES;
       switch (type) {
-        case ARRAY: {
-          int skip = size << 1;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position)).asCharBuffer()
-              .limit(skip >>> 1);
-          MappeableArrayContainer array = new MappeableArrayContainer(cb, size);
-          low.or(array);
-          high.or(array);
-          position += skip;
-        }
-        break;
-        case BITMAP: {
-          LongBuffer lb = (LongBuffer) ((ByteBuffer) buffer.position(position)).asLongBuffer()
-              .limit(1024);
-          MappeableBitmapContainer bitmap = new MappeableBitmapContainer(lb, size);
-          low.or(bitmap);
-          high.or(bitmap);
-          position += BITMAP_SIZE;
-        }
-        break;
-        case RUN: {
-          int skip = size << 2;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position)).asCharBuffer()
-              .limit(skip >>> 1);
-          MappeableRunContainer run = new MappeableRunContainer(cb, size);
-          low.or(run);
-          high.or(run);
-          position += skip;
-        }
-        break;
+        case ARRAY:
+          {
+            int skip = size << 1;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position)).asCharBuffer().limit(skip >>> 1);
+            MappeableArrayContainer array = new MappeableArrayContainer(cb, size);
+            low.or(array);
+            high.or(array);
+            position += skip;
+          }
+          break;
+        case BITMAP:
+          {
+            LongBuffer lb =
+                (LongBuffer) ((ByteBuffer) buffer.position(position)).asLongBuffer().limit(1024);
+            MappeableBitmapContainer bitmap = new MappeableBitmapContainer(lb, size);
+            low.or(bitmap);
+            high.or(bitmap);
+            position += BITMAP_SIZE;
+          }
+          break;
+        case RUN:
+          {
+            int skip = size << 2;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position)).asCharBuffer().limit(skip >>> 1);
+            MappeableRunContainer run = new MappeableRunContainer(cb, size);
+            low.or(run);
+            high.or(run);
+            position += skip;
+          }
+          break;
         default:
-          throw new IllegalStateException("Unknown type " + type
-              + " (this is a bug, please report it.)");
+          throw new IllegalStateException(
+              "Unknown type " + type + " (this is a bug, please report it.)");
       }
     }
 
@@ -1124,38 +1228,43 @@ public final class RangeBitmap {
       int size = buffer.getChar(position) & 0xFFFF;
       position += Character.BYTES;
       switch (type) {
-        case ARRAY: {
-          int skip = size << 1;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position)).asCharBuffer()
-              .limit(skip >>> 1);
-          MappeableArrayContainer array = new MappeableArrayContainer(cb, size);
-          low.or(array);
-          high.and(array);
-          position += skip;
-        }
-        break;
-        case BITMAP: {
-          LongBuffer lb = (LongBuffer) ((ByteBuffer) buffer.position(position)).asLongBuffer()
-              .limit(1024);
-          MappeableBitmapContainer bitmap = new MappeableBitmapContainer(lb, size);
-          low.or(bitmap);
-          high.and(bitmap);
-          position += BITMAP_SIZE;
-        }
-        break;
-        case RUN: {
-          int skip = size << 2;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position)).asCharBuffer()
-              .limit(skip >>> 1);
-          MappeableRunContainer run = new MappeableRunContainer(cb, size);
-          low.or(run);
-          high.and(run);
-          position += skip;
-        }
-        break;
+        case ARRAY:
+          {
+            int skip = size << 1;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position)).asCharBuffer().limit(skip >>> 1);
+            MappeableArrayContainer array = new MappeableArrayContainer(cb, size);
+            low.or(array);
+            high.and(array);
+            position += skip;
+          }
+          break;
+        case BITMAP:
+          {
+            LongBuffer lb =
+                (LongBuffer) ((ByteBuffer) buffer.position(position)).asLongBuffer().limit(1024);
+            MappeableBitmapContainer bitmap = new MappeableBitmapContainer(lb, size);
+            low.or(bitmap);
+            high.and(bitmap);
+            position += BITMAP_SIZE;
+          }
+          break;
+        case RUN:
+          {
+            int skip = size << 2;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position)).asCharBuffer().limit(skip >>> 1);
+            MappeableRunContainer run = new MappeableRunContainer(cb, size);
+            low.or(run);
+            high.and(run);
+            position += skip;
+          }
+          break;
         default:
-          throw new IllegalStateException("Unknown type " + type
-              + " (this is a bug, please report it.)");
+          throw new IllegalStateException(
+              "Unknown type " + type + " (this is a bug, please report it.)");
       }
     }
 
@@ -1165,38 +1274,43 @@ public final class RangeBitmap {
       int size = buffer.getChar(position) & 0xFFFF;
       position += Character.BYTES;
       switch (type) {
-        case ARRAY: {
-          int skip = size << 1;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position)).asCharBuffer()
-              .limit(skip >>> 1);
-          MappeableArrayContainer array = new MappeableArrayContainer(cb, size);
-          low.and(array);
-          high.or(array);
-          position += skip;
-        }
-        break;
-        case BITMAP: {
-          LongBuffer lb = (LongBuffer) ((ByteBuffer) buffer.position(position)).asLongBuffer()
-              .limit(1024);
-          MappeableBitmapContainer bitmap = new MappeableBitmapContainer(lb, size);
-          low.and(bitmap);
-          high.or(bitmap);
-          position += BITMAP_SIZE;
-        }
-        break;
-        case RUN: {
-          int skip = size << 2;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position)).asCharBuffer()
-              .limit(skip >>> 1);
-          MappeableRunContainer run = new MappeableRunContainer(cb, size);
-          low.and(run);
-          high.or(run);
-          position += skip;
-        }
-        break;
+        case ARRAY:
+          {
+            int skip = size << 1;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position)).asCharBuffer().limit(skip >>> 1);
+            MappeableArrayContainer array = new MappeableArrayContainer(cb, size);
+            low.and(array);
+            high.or(array);
+            position += skip;
+          }
+          break;
+        case BITMAP:
+          {
+            LongBuffer lb =
+                (LongBuffer) ((ByteBuffer) buffer.position(position)).asLongBuffer().limit(1024);
+            MappeableBitmapContainer bitmap = new MappeableBitmapContainer(lb, size);
+            low.and(bitmap);
+            high.or(bitmap);
+            position += BITMAP_SIZE;
+          }
+          break;
+        case RUN:
+          {
+            int skip = size << 2;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position)).asCharBuffer().limit(skip >>> 1);
+            MappeableRunContainer run = new MappeableRunContainer(cb, size);
+            low.and(run);
+            high.or(run);
+            position += skip;
+          }
+          break;
         default:
-          throw new IllegalStateException("Unknown type " + type
-              + " (this is a bug, please report it.)");
+          throw new IllegalStateException(
+              "Unknown type " + type + " (this is a bug, please report it.)");
       }
     }
 
@@ -1206,38 +1320,43 @@ public final class RangeBitmap {
       int size = buffer.getChar(position) & 0xFFFF;
       position += Character.BYTES;
       switch (type) {
-        case ARRAY: {
-          int skip = size << 1;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position)).asCharBuffer()
-              .limit(skip >>> 1);
-          MappeableArrayContainer array = new MappeableArrayContainer(cb, size);
-          low.and(array);
-          high.and(array);
-          position += skip;
-        }
-        break;
-        case BITMAP: {
-          LongBuffer lb = (LongBuffer) ((ByteBuffer) buffer.position(position)).asLongBuffer()
-              .limit(1024);
-          MappeableBitmapContainer bitmap = new MappeableBitmapContainer(lb, size);
-          low.and(bitmap);
-          high.and(bitmap);
-          position += BITMAP_SIZE;
-        }
-        break;
-        case RUN: {
-          int skip = size << 2;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position)).asCharBuffer()
-              .limit(skip >>> 1);
-          MappeableRunContainer run = new MappeableRunContainer(cb, size);
-          low.and(run);
-          high.and(run);
-          position += skip;
-        }
-        break;
+        case ARRAY:
+          {
+            int skip = size << 1;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position)).asCharBuffer().limit(skip >>> 1);
+            MappeableArrayContainer array = new MappeableArrayContainer(cb, size);
+            low.and(array);
+            high.and(array);
+            position += skip;
+          }
+          break;
+        case BITMAP:
+          {
+            LongBuffer lb =
+                (LongBuffer) ((ByteBuffer) buffer.position(position)).asLongBuffer().limit(1024);
+            MappeableBitmapContainer bitmap = new MappeableBitmapContainer(lb, size);
+            low.and(bitmap);
+            high.and(bitmap);
+            position += BITMAP_SIZE;
+          }
+          break;
+        case RUN:
+          {
+            int skip = size << 2;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position)).asCharBuffer().limit(skip >>> 1);
+            MappeableRunContainer run = new MappeableRunContainer(cb, size);
+            low.and(run);
+            high.and(run);
+            position += skip;
+          }
+          break;
         default:
-          throw new IllegalStateException("Unknown type " + type
-              + " (this is a bug, please report it.)");
+          throw new IllegalStateException(
+              "Unknown type " + type + " (this is a bug, please report it.)");
       }
     }
 
@@ -1245,29 +1364,35 @@ public final class RangeBitmap {
       int type = buffer.get(position);
       int size = buffer.getChar(position + 1) & 0xFFFF;
       switch (type) {
-        case ARRAY: {
-          int skip = size << 1;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position + 3)).asCharBuffer()
-              .limit(skip >>> 1);
-          bits.or(new MappeableArrayContainer(cb, size));
-        }
-        break;
-        case BITMAP: {
-          LongBuffer lb = (LongBuffer) ((ByteBuffer) buffer.position(position + 3)).asLongBuffer()
-              .limit(1024);
-          bits.or(new MappeableBitmapContainer(lb, size));
-        }
-        break;
-        case RUN: {
-          int skip = size << 2;
-          CharBuffer cb = (CharBuffer) ((ByteBuffer) buffer.position(position + 3)).asCharBuffer()
-              .limit(skip >>> 1);
-          bits.or(new MappeableRunContainer(cb, size));
-        }
-        break;
+        case ARRAY:
+          {
+            int skip = size << 1;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position + 3)).asCharBuffer().limit(skip >>> 1);
+            bits.or(new MappeableArrayContainer(cb, size));
+          }
+          break;
+        case BITMAP:
+          {
+            LongBuffer lb =
+                (LongBuffer)
+                    ((ByteBuffer) buffer.position(position + 3)).asLongBuffer().limit(1024);
+            bits.or(new MappeableBitmapContainer(lb, size));
+          }
+          break;
+        case RUN:
+          {
+            int skip = size << 2;
+            CharBuffer cb =
+                (CharBuffer)
+                    ((ByteBuffer) buffer.position(position + 3)).asCharBuffer().limit(skip >>> 1);
+            bits.or(new MappeableRunContainer(cb, size));
+          }
+          break;
         default:
-          throw new IllegalStateException("Unknown type " + type
-              + " (this is a bug, please report it.)");
+          throw new IllegalStateException(
+              "Unknown type " + type + " (this is a bug, please report it.)");
       }
     }
 
@@ -1290,16 +1415,14 @@ public final class RangeBitmap {
     public void clear() {
       if (!empty) {
         Arrays.fill(bits, 0L);
-        empty = true;
-        full = false;
+        makeEmpty();
       }
     }
 
     public void fill() {
       if (!full) {
         Arrays.fill(bits, -1L);
-        empty = false;
-        full = true;
+        makeFull();
       }
     }
 
@@ -1310,20 +1433,18 @@ public final class RangeBitmap {
       if (!empty) {
         resetBitmapRange(bits, boundary, 0x10000);
       }
-      empty = false;
-      full = false;
+      makeNonEmpty();
+      makeNonFull();
     }
 
     public void flip(int from, int to) {
+      Util.flipBitmapRange(bits, from, to);
       if (!full) {
-        Util.flipBitmapRange(bits, from, to);
         if (empty) {
-          empty = false;
-          full = true;
+          makeFull();
         }
       } else {
-        full = false;
-        empty = true;
+        makeEmpty();
       }
     }
 
@@ -1332,20 +1453,38 @@ public final class RangeBitmap {
         fill();
       } else if (!full) {
         container.orInto(bits);
-        empty = false;
+        makeNonEmpty();
       }
     }
 
     public void and(MappeableContainer container) {
-      if (!empty & !container.isFull()) {
+      if (!empty && !container.isFull()) {
         container.andInto(bits);
-        full = false;
+        makeNonFull();
       }
+    }
+
+    private void makeEmpty() {
+      this.empty = true;
+      this.full = false;
+    }
+
+    private void makeNonEmpty() {
+      this.empty = false;
+    }
+
+    private void makeFull() {
+      this.full = true;
+      this.empty = false;
+    }
+
+    private void makeNonFull() {
+      this.full = false;
     }
   }
 
-  private static long getContainerMask(ByteBuffer buffer, int position, long mask,
-                                       int bytesPerMask) {
+  private static long getContainerMask(
+      ByteBuffer buffer, int position, long mask, int bytesPerMask) {
     switch (bytesPerMask) {
       case 0:
       case 1:
@@ -1450,11 +1589,7 @@ public final class RangeBitmap {
       int slicesSize = 1;
       int maxKeySize = 2;
       int maxRidSize = 4;
-      int headerSize = cookieSize
-          + baseSize
-          + slicesSize
-          + maxKeySize
-          + maxRidSize;
+      int headerSize = cookieSize + baseSize + slicesSize + maxKeySize + maxRidSize;
       int keysSize = key * bytesPerMask;
       return headerSize + keysSize + serializedContainerSize;
     }
@@ -1473,19 +1608,17 @@ public final class RangeBitmap {
         throw new IllegalStateException(
             "Attempted to serialize without calling serializedSizeInBytes first");
       }
-      ByteBuffer target = buffer.order() == LITTLE_ENDIAN
-          ? buffer
-          : buffer.slice().order(LITTLE_ENDIAN);
+      ByteBuffer target =
+          buffer.order() == LITTLE_ENDIAN ? buffer : buffer.slice().order(LITTLE_ENDIAN);
       target.putChar((char) COOKIE);
       target.put((byte) 2);
       target.put((byte) Long.bitCount(rangeMask));
       target.putChar((char) key);
       target.putInt(rid);
       int spaceForKeys = key * bytesPerMask;
-      target.put(((ByteBuffer) maskBuffer.slice()
-          .order(LITTLE_ENDIAN).limit(spaceForKeys)));
-      target.put(((ByteBuffer) containers.slice()
-          .order(LITTLE_ENDIAN).limit(serializedContainerSize)));
+      target.put(((ByteBuffer) maskBuffer.slice().order(LITTLE_ENDIAN).limit(spaceForKeys)));
+      target.put(
+          ((ByteBuffer) containers.slice().order(LITTLE_ENDIAN).limit(serializedContainerSize)));
       if (buffer != target) {
         buffer.position(target.position());
       }
@@ -1539,9 +1672,10 @@ public final class RangeBitmap {
         if (!container.isEmpty()) {
           Container toSerialize = container.runOptimize();
           int serializedSize = toSerialize.serializedSizeInBytes();
-          int type = (toSerialize instanceof BitmapContainer)
-              ? BITMAP
-              : (toSerialize instanceof RunContainer) ? RUN : ARRAY;
+          int type =
+              (toSerialize instanceof BitmapContainer)
+                  ? BITMAP
+                  : (toSerialize instanceof RunContainer) ? RUN : ARRAY;
           int required = serializedSize + (type == BITMAP ? 3 : 1);
           if (containers.capacity() - serializedContainerSize < required) {
             int growthFactor = 8192 * slice.length;
@@ -1609,7 +1743,7 @@ public final class RangeBitmap {
      */
     private static long rangeMask(long maxValue) {
       int lz = Long.numberOfLeadingZeros(maxValue | 1);
-      return lz == 0 ? -1L : (1L << (64 - lz)) - 1;
+      return -1L >>> lz;
     }
 
     private static byte bytesPerMask(long maxValue) {

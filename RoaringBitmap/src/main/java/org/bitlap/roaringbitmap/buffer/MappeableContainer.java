@@ -4,7 +4,11 @@
 
 package org.bitlap.roaringbitmap.buffer;
 
-import org.bitlap.roaringbitmap.*;
+import org.bitlap.roaringbitmap.Container;
+import org.bitlap.roaringbitmap.ContainerBatchIterator;
+import org.bitlap.roaringbitmap.IntConsumer;
+import org.bitlap.roaringbitmap.PeekableCharIterator;
+import org.bitlap.roaringbitmap.WordStorage;
 
 import java.io.DataOutput;
 import java.io.Externalizable;
@@ -13,14 +17,14 @@ import java.nio.ByteBuffer;
 import java.util.NoSuchElementException;
 
 /**
- * Base container class. This class is similar to org.roaringbitmap.Container but meant to be used
+ * Base container class. This class is similar to org.bitlap.roaringbitmap.Container but meant to be used
  * with memory mapping.
  */
-public abstract class MappeableContainer implements Iterable<Character>, Cloneable, Externalizable,
-        WordStorage<MappeableContainer> {
+public abstract class MappeableContainer
+    implements Iterable<Character>, Cloneable, Externalizable, WordStorage<MappeableContainer> {
   /**
    * Create a container initialized with a range of consecutive values
-   * 
+   *
    * @param start first index
    * @param last last index (range is exclusive)
    * @return a new container initialized with the specified values
@@ -44,10 +48,9 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    */
   public abstract MappeableContainer add(int begin, int end);
 
-
   /**
    * Add a char to the container. May generate a new container.
-   * 
+   *
    * @param x char to be added
    * @return the new container
    */
@@ -89,7 +92,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
   /**
    * Computes the bitwise AND of this container with another (intersection). This container as well
    * as the provided container are left unaffected.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
@@ -98,7 +101,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
   /**
    * Computes the bitwise AND of this container with another (intersection). This container as well
    * as the provided container are left unaffected.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
@@ -111,10 +114,8 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
       return and((MappeableRunContainer) x);
     }
     return and((MappeableBitmapContainer) x);
-
   }
 
-  
   protected abstract int andCardinality(MappeableArrayContainer x);
 
   protected abstract int andCardinality(MappeableBitmapContainer x);
@@ -153,22 +154,19 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
     }
   }
 
-  
   /**
    * Computes the bitwise AND of this container with another (intersection). This container as well
    * as the provided container are left unaffected.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
-
   public abstract MappeableContainer and(MappeableRunContainer x);
-
 
   /**
    * Computes the bitwise ANDNOT of this container with another (difference). This container as well
    * as the provided container are left unaffected.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
@@ -177,7 +175,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
   /**
    * Computes the bitwise ANDNOT of this container with another (difference). This container as well
    * as the provided container are left unaffected.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
@@ -196,11 +194,10 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
   /**
    * Computes the bitwise ANDNOT of this container with another (difference). This container as well
    * as the provided container are left unaffected.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
-
   public abstract MappeableContainer andNot(MappeableRunContainer x);
 
   /**
@@ -244,28 +241,27 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
 
   /**
    * Checks whether the contain contains the provided value
-   * 
+   *
    * @param x value to check
    * @return whether the value is in the container
    */
   public abstract boolean contains(char x);
 
-    /**
+  /**
    * Checks whether the container is a subset of this container or not
    * @param subset the container to be tested
    * @return true if the parameter is a subset of this container
    */
   public boolean contains(MappeableContainer subset) {
-    if(subset instanceof MappeableRunContainer) {
-      return contains((MappeableRunContainer)subset);
-    } else if(subset instanceof MappeableArrayContainer) {
+    if (subset instanceof MappeableRunContainer) {
+      return contains((MappeableRunContainer) subset);
+    } else if (subset instanceof MappeableArrayContainer) {
       return contains((MappeableArrayContainer) subset);
-    } else if(subset instanceof MappeableBitmapContainer){
-      return contains((MappeableBitmapContainer)subset);
+    } else if (subset instanceof MappeableBitmapContainer) {
+      return contains((MappeableBitmapContainer) subset);
     }
     return false;
   }
-
 
   protected abstract boolean contains(MappeableRunContainer runContainer);
 
@@ -288,13 +284,13 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    * @return true if the container contains the range
    */
   public abstract boolean contains(int minimum, int supremum);
-  
+
   /**
    * Fill the least significant 16 bits of the integer array, starting at index index, with the
    * char values from this container. The caller is responsible to allocate enough room. The most
    * significant 16 bits of each integer are given by the most significant bits of the provided
    * mask.
-   * 
+   *
    * @param x provided array
    * @param i starting index
    * @param mask indicates most significant bits
@@ -310,26 +306,24 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    */
   public abstract MappeableContainer flip(char x);
 
-
   /**
    * Size of the underlying array
-   * 
+   *
    * @return size in bytes
    */
   protected abstract int getArraySizeInBytes();
 
-
   /**
    * Computes the distinct number of char values in the container. Can be expected to run in
    * constant time.
-   * 
+   *
    * @return the cardinality
    */
   public abstract int getCardinality();
 
   /**
    * Get the name of this container.
-   * 
+   *
    * @return name of the container
    */
   public String getContainerName() {
@@ -341,18 +335,18 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
       return ContainerNames[2];
     }
   }
+
   /**
    * Name of the various possible containers
    */
-  public static String[] ContainerNames = {"mappeablebitmap","mappeablearray","mappeablerun"};
+  public static String[] ContainerNames = {"mappeablebitmap", "mappeablearray", "mappeablerun"};
 
   /**
    * Iterator to visit the char values in the container in descending order.
    *
    * @return iterator
    */
-  public abstract CharIterator getReverseCharIterator();
-
+  public abstract PeekableCharIterator getReverseCharIterator();
 
   /**
    * Iterator to visit the char values in the container in ascending order.
@@ -366,7 +360,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    * @return iterator
    */
   public abstract ContainerBatchIterator getBatchIterator();
-  
+
   /**
    * Iterate through the values of this container and pass them
    * along to the IntConsumer, using msb as the 16 most significant bits.
@@ -378,7 +372,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
   /**
    * Computes an estimate of the memory usage of this container. The estimate is not meant to be
    * exact.
-   * 
+   *
    * @return estimated memory usage in bytes
    */
   public abstract int getSizeInBytes();
@@ -396,7 +390,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    * Computes the in-place bitwise AND of this container with another (intersection). The current
    * container is generally modified, whereas the provided container (x) is unaffected. May generate
    * a new container.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
@@ -406,12 +400,11 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    * Computes the in-place bitwise AND of this container with another (intersection). The current
    * container is generally modified, whereas the provided container (x) is unaffected. May generate
    * a new container.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
   public abstract MappeableContainer iand(MappeableBitmapContainer x);
-
 
   protected MappeableContainer iand(MappeableContainer x) {
     if (x instanceof MappeableArrayContainer) {
@@ -421,25 +414,23 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
     }
 
     return iand((MappeableBitmapContainer) x);
-
   }
 
   /**
    * Computes the in-place bitwise AND of this container with another (intersection). The current
    * container is generally modified, whereas the provided container (x) is unaffected. May generate
    * a new container.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
-
   public abstract MappeableContainer iand(MappeableRunContainer x);
 
   /**
    * Computes the in-place bitwise ANDNOT of this container with another (difference). The current
    * container is generally modified, whereas the provided container (x) is unaffected. May generate
    * a new container.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
@@ -449,7 +440,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    * Computes the in-place bitwise ANDNOT of this container with another (difference). The current
    * container is generally modified, whereas the provided container (x) is unaffected. May generate
    * a new container.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
@@ -469,25 +460,21 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    * Computes the in-place bitwise ANDNOT of this container with another (difference). The current
    * container is generally modified, whereas the provided container (x) is unaffected. May generate
    * a new container.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
-
   public abstract MappeableContainer iandNot(MappeableRunContainer x);
-
-
 
   /**
    * Computes the in-place bitwise NOT of this container (complement). Only those bits within the
    * range are affected. The current container is generally modified. May generate a new container.
-   * 
+   *
    * @param rangeStart beginning of range (inclusive); 0 is beginning of this container.
    * @param rangeEnd ending of range (exclusive)
    * @return (partially) completmented container
    */
   public abstract MappeableContainer inot(int rangeStart, int rangeEnd);
-
 
   /**
    * Returns true if the current container intersects the other container.
@@ -532,7 +519,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    * Computes the in-place bitwise OR of this container with another (union). The current container
    * is generally modified, whereas the provided container (x) is unaffected. May generate a new
    * container.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
@@ -542,7 +529,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    * Computes the in-place bitwise OR of this container with another (union). The current container
    * is generally modified, whereas the provided container (x) is unaffected. May generate a new
    * container.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
@@ -562,11 +549,10 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    * Computes the in-place bitwise OR of this container with another (union). The current container
    * is generally modified, whereas the provided container (x) is unaffected. May generate a new
    * container.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
-
   public abstract MappeableContainer ior(MappeableRunContainer x);
 
   /**
@@ -580,12 +566,11 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
 
   protected abstract boolean isArrayBacked();
 
-
   /**
    * Computes the in-place bitwise XOR of this container with another (symmetric difference). The
    * current container is generally modified, whereas the provided container (x) is unaffected. May
    * generate a new container.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
@@ -595,7 +580,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    * Computes the in-place bitwise XOR of this container with another (symmetric difference). The
    * current container is generally modified, whereas the provided container (x) is unaffected. May
    * generate a new container.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
@@ -609,22 +594,17 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
     }
 
     return ixor((MappeableBitmapContainer) x);
-
   }
-
 
   /**
    * Computes the in-place bitwise XOR of this container with another (symmetric difference). The
    * current container is generally modified, whereas the provided container (x) is unaffected. May
    * generate a new container.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
-
   public abstract MappeableContainer ixor(MappeableRunContainer x);
-
-
 
   /**
    * Computes the in-place bitwise OR of this container with another (union). The current container
@@ -666,7 +646,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    * provided container are left unaffected. The resulting container may not track its cardinality
    * correctly. This can be fixed as follows: if(c.getCardinality()&lt;0)
    * ((MappeableBitmapContainer)c).computeCardinality();
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
@@ -697,7 +677,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
 
   /**
    * Create a new MappeableContainer containing at most maxcardinality integers.
-   * 
+   *
    * @param maxcardinality maximal cardinality
    * @return a new bitmap with cardinality no more than maxcardinality
    */
@@ -706,7 +686,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
   /**
    * Computes the bitwise NOT of this container (complement). Only those bits within the range are
    * affected. The current container is left unaffected.
-   * 
+   *
    * @param rangeStart beginning of range (inclusive); 0 is beginning of this container.
    * @param rangeEnd ending of range (exclusive)
    * @return (partially) completmented container
@@ -718,22 +698,20 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
   /**
    * Computes the bitwise OR of this container with another (union). This container as well as the
    * provided container are left unaffected.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
   public abstract MappeableContainer or(MappeableArrayContainer x);
 
-
   /**
    * Computes the bitwise OR of this container with another (union). This container as well as the
    * provided container are left unaffected.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
   public abstract MappeableContainer or(MappeableBitmapContainer x);
-
 
   protected MappeableContainer or(MappeableContainer x) {
     if (x instanceof MappeableArrayContainer) {
@@ -748,17 +726,16 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
   /**
    * Computes the bitwise OR of this container with another (union). This container as well as the
    * provided container are left unaffected.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
-
   public abstract MappeableContainer or(MappeableRunContainer x);
 
   /**
    * Rank returns the number of integers that are smaller or equal to x (Rank(infinity) would be
    * GetCardinality()).
-   * 
+   *
    * @param lowbits upper limit
    *
    * @return the rank
@@ -776,7 +753,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
 
   /**
    * Remove the char from this container. May create a new container.
-   * 
+   *
    * @param x to be removed
    * @return New container
    */
@@ -784,7 +761,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
 
   /**
    * The output of a lazyOR or lazyIOR might be an invalid container, this should be called on it.
-   * 
+   *
    * @return a new valid container
    */
   public abstract MappeableContainer repairAfterLazy();
@@ -792,21 +769,19 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
   /**
    * Convert to MappeableRunContainers, when the result is smaller. Overridden by
    * MappeableRunContainer to possibly switch from MappeableRunContainer to a smaller alternative.
-   * 
+   *
    * @return the new container
    */
   public abstract MappeableContainer runOptimize();
 
-
   /**
    * Return the jth value
-   * 
+   *
    * @param j index of the value
    *
    * @return the value
    */
   public abstract char select(int j);
-
 
   /**
    * Report the number of bytes required to serialize this container.
@@ -815,11 +790,9 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    */
   public abstract int serializedSizeInBytes();
 
-
-
   /**
    * Convert to a non-mappeable container.
-   * 
+   *
    * @return the non-mappeable container
    */
   public abstract Container toContainer();
@@ -829,11 +802,9 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    */
   public abstract void trim();
 
-
-
   /**
    * Write just the underlying array.
-   * 
+   *
    * @param out output stream
    * @throws IOException in case of failure
    */
@@ -849,7 +820,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
   /**
    * Computes the bitwise XOR of this container with another (symmetric difference). This container
    * as well as the provided container are left unaffected.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
@@ -858,7 +829,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
   /**
    * Computes the bitwise XOR of this container with another (symmetric difference). This container
    * as well as the provided container are left unaffected.
-   * 
+   *
    * @param x other container
    * @return aggregated container
    */
@@ -872,13 +843,12 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
     }
 
     return xor((MappeableBitmapContainer) x);
-
   }
 
   /**
    * Computes the bitwise XOR of this container with another (symmetric difference). This container
    * as well as the provided container are left unaffected.
-   * 
+   *
    * @param x other parameter
    * @return aggregated container
    */
@@ -889,7 +859,7 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    * If the container is already a bitmap, the container is returned unchanged.
    * @return a bitmap container
    */
-  public abstract MappeableBitmapContainer toBitmapContainer() ;
+  public abstract MappeableBitmapContainer toBitmapContainer();
 
   /**
    * Get the first integer held in the container
@@ -933,16 +903,20 @@ public abstract class MappeableContainer implements Iterable<Character>, Cloneab
    */
   public abstract int previousAbsentValue(char fromValue);
 
-
   /**
    * Throw if the container is empty
    * @param condition a boolean expression
    * @throws NoSuchElementException if empty
    */
   protected void assertNonEmpty(boolean condition) {
-    if(condition) {
+    if (condition) {
       throw new NoSuchElementException("Empty " + getContainerName());
     }
   }
 
+  /**
+   * Validate the content of the container. Useful after deserialization.
+   * @return true if the container is valid.
+   */
+  public abstract Boolean validate();
 }

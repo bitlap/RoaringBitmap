@@ -4,8 +4,13 @@
 
 package org.bitlap.roaringbitmap;
 
-import java.util.*;
-
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Iterator;
+import java.util.List;
+import java.util.PriorityQueue;
 
 /**
  * Fast algorithms to aggregate many bitmaps.
@@ -13,7 +18,6 @@ import java.util.*;
  * @author Daniel Lemire
  */
 public final class FastAggregation {
-
 
   /**
    * Compute the AND aggregate.
@@ -50,7 +54,7 @@ public final class FastAggregation {
    */
   public static RoaringBitmap and(long[] aggregationBuffer, RoaringBitmap... bitmaps) {
     if (bitmaps.length > 10) {
-      if(aggregationBuffer.length < 1024) {
+      if (aggregationBuffer.length < 1024) {
         throw new IllegalArgumentException("buffer should have at least 1024 elements.");
       }
       try {
@@ -82,6 +86,57 @@ public final class FastAggregation {
   }
 
   /**
+   * Checks if bitmaps intersect each other.
+   *
+   * @param bitmaps input bitmaps
+   * @return whether they intersect
+   */
+  public static boolean intersects(RoaringBitmap... bitmaps) {
+    switch (bitmaps.length) {
+      case 0:
+        return false;
+      case 1:
+        return !bitmaps[0].isEmpty();
+      case 2:
+        return RoaringBitmap.intersects(bitmaps[0], bitmaps[1]);
+      default:
+        return intersectsMultiple(bitmaps);
+    }
+  }
+
+  private static boolean intersectsMultiple(RoaringBitmap... bitmaps) {
+    long[] words = new long[1024];
+    char[] keys = Util.intersectKeys(words, bitmaps);
+    if (keys.length == 0) {
+      return false;
+    }
+    int numKeys = keys.length;
+    outer:
+    for (int i = 0; i < numKeys; i++) {
+      Arrays.fill(words, -1L);
+      Container tmp = new BitmapContainer(words, -1);
+      for (RoaringBitmap bitmap : bitmaps) {
+        int index = bitmap.highLowContainer.getIndex(keys[i]);
+        Container container = bitmap.highLowContainer.getContainerAtIndex(index);
+        // We only assign to 'tmp' when 'tmp != tmp.iand(container)'
+        // as a garbage-collection optimization: we want to avoid
+        // the write barrier. (Richard Startin)
+        Container and = tmp.iand(container);
+        if (and != tmp) {
+          tmp = and;
+        }
+        if (tmp.isEmpty()) {
+          continue outer;
+        }
+      }
+      if (!tmp.repairAfterLazy().isEmpty()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Compute cardinality of the OR aggregate.
    *
    * @param bitmaps input bitmaps
@@ -110,7 +165,6 @@ public final class FastAggregation {
   public static RoaringBitmap horizontal_or(Iterator<? extends RoaringBitmap> bitmaps) {
     return naive_or(bitmaps);
   }
-
 
   /**
    * Minimizes memory usage while computing the or aggregate on a moderate number of bitmaps.
@@ -230,7 +284,6 @@ public final class FastAggregation {
     return answer;
   }
 
-
   /**
    * Minimizes memory usage while computing the xor aggregate on a moderate number of bitmaps.
    *
@@ -275,7 +328,9 @@ public final class FastAggregation {
           break;
         }
       }
-      answer.highLowContainer.append(x1.key(), newc);
+      if (!newc.isEmpty()) { // the inputs cancelled out in this block
+        answer.highLowContainer.append(x1.key(), newc);
+      }
       x1.advance();
       if (x1.getContainer() != null) {
         pq.add(x1);
@@ -287,7 +342,6 @@ public final class FastAggregation {
     }
     return answer;
   }
-
 
   /**
    * Compute overall AND between bitmaps two-by-two.
@@ -311,7 +365,6 @@ public final class FastAggregation {
     }
     return answer;
   }
-
 
   /**
    * Compute overall AND between bitmaps two-by-two.
@@ -355,29 +408,11 @@ public final class FastAggregation {
    */
   public static RoaringBitmap workShyAnd(long[] buffer, RoaringBitmap... bitmaps) {
     long[] words = buffer;
-    RoaringBitmap first = bitmaps[0];
-    for (int i = 0; i < first.highLowContainer.size; ++i) {
-      char key = first.highLowContainer.keys[i];
-      words[key >>> 6] |= 1L << key;
-    }
-    int numContainers = first.highLowContainer.size;
-    for (int i = 1; i < bitmaps.length && numContainers > 0; ++i) {
-      numContainers = Util.intersectArrayIntoBitmap(words,
-              bitmaps[i].highLowContainer.keys, bitmaps[i].highLowContainer.size);
-    }
-    if (numContainers == 0) {
+    char[] keys = Util.intersectKeys(words, bitmaps);
+    if (keys.length == 0) {
       return new RoaringBitmap();
     }
-    char[] keys = new char[numContainers];
-    int base = 0;
-    int pos = 0;
-    for (long word : words) {
-      while (word != 0L) {
-        keys[pos++] = (char)(base + Long.numberOfTrailingZeros(word));
-        word &= (word - 1);
-      }
-      base += 64;
-    }
+    int numContainers = keys.length;
     Container[][] containers = new Container[numContainers][bitmaps.length];
     for (int i = 0; i < bitmaps.length; ++i) {
       RoaringBitmap bitmap = bitmaps[i];
@@ -390,16 +425,22 @@ public final class FastAggregation {
       }
     }
 
-    RoaringArray array =
-            new RoaringArray(keys, new Container[numContainers], 0);
+    RoaringArray array = new RoaringArray(keys, new Container[numContainers], 0);
+    outer:
     for (int i = 0; i < numContainers; ++i) {
       Container[] slice = containers[i];
       Arrays.fill(words, -1L);
       Container tmp = new BitmapContainer(words, -1);
       for (Container container : slice) {
+        // We only assign to 'tmp' when 'tmp != tmp.iand(container)'
+        // as a garbage-collection optimization: we want to avoid
+        // the write barrier. (Richard Startin)
         Container and = tmp.iand(container);
         if (and != tmp) {
           tmp = and;
+        }
+        if (tmp.isEmpty()) {
+          continue outer;
         }
       }
       tmp = tmp.repairAfterLazy();
@@ -412,42 +453,28 @@ public final class FastAggregation {
 
   private static int workShyAndCardinality(RoaringBitmap... bitmaps) {
     long[] words = new long[1024];
-    RoaringBitmap first = bitmaps[0];
-    for (int i = 0; i < first.highLowContainer.size; ++i) {
-      char key = first.highLowContainer.keys[i];
-      words[key >>> 6] |= 1L << key;
-    }
-    int numKeys = first.highLowContainer.size;
-    for (int i = 1; i < bitmaps.length && numKeys > 0; ++i) {
-      numKeys = Util.intersectArrayIntoBitmap(words,
-          bitmaps[i].highLowContainer.keys, bitmaps[i].highLowContainer.size);
-    }
-    if (numKeys == 0) {
+    char[] keys = Util.intersectKeys(words, bitmaps);
+    if (keys.length == 0) {
       return 0;
     }
-    char[] keys = new char[numKeys];
-    int base = 0;
-    int pos = 0;
-    for (long word : words) {
-      while (word != 0L) {
-        keys[pos++] = (char)(base + Long.numberOfTrailingZeros(word));
-        word &= (word - 1);
-      }
-      base += 64;
-    }
+    int numKeys = keys.length;
     int cardinality = 0;
+    outer:
     for (int i = 0; i < numKeys; i++) {
       Arrays.fill(words, -1L);
       Container tmp = new BitmapContainer(words, -1);
       for (RoaringBitmap bitmap : bitmaps) {
         int index = bitmap.highLowContainer.getIndex(keys[i]);
-        if (index < 0) {
-          continue;
-        }
         Container container = bitmap.highLowContainer.getContainerAtIndex(index);
+        // We only assign to 'tmp' when 'tmp != tmp.iand(container)'
+        // as a garbage-collection optimization: we want to avoid
+        // the write barrier. (Richard Startin)
         Container and = tmp.iand(container);
         if (and != tmp) {
           tmp = and;
+        }
+        if (tmp.isEmpty()) {
+          continue outer;
         }
       }
       cardinality += tmp.repairAfterLazy().getCardinality();
@@ -468,16 +495,7 @@ public final class FastAggregation {
       }
     }
     int numKeys = Util.cardinalityInBitmapRange(words, minKey, maxKey + 1);
-    char[] keys = new char[numKeys];
-    int base = 0;
-    int pos = 0;
-    for (long word : words) {
-      while (word != 0L) {
-        keys[pos++] = (char)(base + Long.numberOfTrailingZeros(word));
-        word &= (word - 1);
-      }
-      base += 64;
-    }
+    char[] keys = BitSetUtil.arrayContainerBufferOf(0, words.length, numKeys, words);
 
     int cardinality = 0;
     for (char key : keys) {
@@ -499,8 +517,6 @@ public final class FastAggregation {
     return cardinality;
   }
 
-
-
   /**
    * Computes the intersection by first intersecting the keys, avoids
    * materialising containers, limits memory usage.  You must provide a long[] array
@@ -514,48 +530,34 @@ public final class FastAggregation {
    * @return the intersection of the bitmaps
    */
   public static RoaringBitmap workAndMemoryShyAnd(long[] buffer, RoaringBitmap... bitmaps) {
-    if(buffer.length < 1024) {
+    if (buffer.length < 1024) {
       throw new IllegalArgumentException("buffer should have at least 1024 elements.");
-    } 
+    }
     long[] words = buffer;
-    RoaringBitmap first = bitmaps[0];
-    for (int i = 0; i < first.highLowContainer.size; ++i) {
-      char key = first.highLowContainer.keys[i];
-      words[key >>> 6] |= 1L << key;
-    }
-    int numContainers = first.highLowContainer.size;
-    for (int i = 1; i < bitmaps.length && numContainers > 0; ++i) {
-      numContainers = Util.intersectArrayIntoBitmap(words,
-              bitmaps[i].highLowContainer.keys, bitmaps[i].highLowContainer.size);
-    }
-    if (numContainers == 0) {
+    char[] keys = Util.intersectKeys(words, bitmaps);
+    if (keys.length == 0) {
       return new RoaringBitmap();
     }
-    char[] keys = new char[numContainers];
-    int base = 0;
-    int pos = 0;
-    for (long word : words) {
-      while (word != 0L) {
-        keys[pos++] = (char)(base + Long.numberOfTrailingZeros(word));
-        word &= (word - 1);
-      }
-      base += 64;
-    }
-    RoaringArray array =
-            new RoaringArray(keys, new Container[numContainers], 0);
+    int numContainers = keys.length;
+
+    RoaringArray array = new RoaringArray(keys, new Container[numContainers], 0);
+    outer:
     for (int i = 0; i < numContainers; ++i) {
       char MatchingKey = keys[i];
       Arrays.fill(words, -1L);
       Container tmp = new BitmapContainer(words, -1);
-      for(RoaringBitmap bitmap: bitmaps) {
+      for (RoaringBitmap bitmap : bitmaps) {
         int idx = bitmap.highLowContainer.getIndex(MatchingKey);
-        if(idx < 0) {
-          continue;
-        }
         Container container = bitmap.highLowContainer.getContainerAtIndex(idx);
+        // We only assign to 'tmp' when 'tmp != tmp.iand(container)'
+        // as a garbage-collection optimization: we want to avoid
+        // the write barrier. (Richard Startin)
         Container and = tmp.iand(container);
         if (and != tmp) {
           tmp = and;
+        }
+        if (tmp.isEmpty()) {
+          continue outer;
         }
       }
       tmp = tmp.repairAfterLazy();
@@ -600,7 +602,6 @@ public final class FastAggregation {
     return answer;
   }
 
-
   /**
    * Compute overall XOR between bitmaps two-by-two.
    *
@@ -616,7 +617,6 @@ public final class FastAggregation {
     }
     return answer;
   }
-
 
   /**
    * Compute overall XOR between bitmaps two-by-two.
@@ -679,12 +679,15 @@ public final class FastAggregation {
     for (int k = 0; k < sizes.length; ++k) {
       sizes[k] = buffer.get(k).getLongSizeInBytes();
     }
-    PriorityQueue<Integer> pq = new PriorityQueue<>(128, new Comparator<Integer>() {
-      @Override
-      public int compare(Integer a, Integer b) {
-        return (int) (sizes[a] - sizes[b]);
-      }
-    });
+    PriorityQueue<Integer> pq =
+        new PriorityQueue<>(
+            128,
+            new Comparator<Integer>() {
+              @Override
+              public int compare(Integer a, Integer b) {
+                return (int) (sizes[a] - sizes[b]);
+              }
+            });
     for (int k = 0; k < sizes.length; ++k) {
       pq.add(k);
     }
@@ -736,12 +739,15 @@ public final class FastAggregation {
     for (int k = 0; k < sizes.length; ++k) {
       sizes[k] = buffer[k].getLongSizeInBytes();
     }
-    PriorityQueue<Integer> pq = new PriorityQueue<>(128, new Comparator<Integer>() {
-      @Override
-      public int compare(Integer a, Integer b) {
-        return (int) (sizes[a] - sizes[b]);
-      }
-    });
+    PriorityQueue<Integer> pq =
+        new PriorityQueue<>(
+            128,
+            new Comparator<Integer>() {
+              @Override
+              public int compare(Integer a, Integer b) {
+                return (int) (sizes[a] - sizes[b]);
+              }
+            });
     for (int k = 0; k < sizes.length; ++k) {
       pq.add(k);
     }
@@ -789,12 +795,14 @@ public final class FastAggregation {
     }
 
     PriorityQueue<RoaringBitmap> pq =
-        new PriorityQueue<>(bitmaps.length, new Comparator<RoaringBitmap>() {
-          @Override
-          public int compare(RoaringBitmap a, RoaringBitmap b) {
-            return (int)(a.getLongSizeInBytes() - b.getLongSizeInBytes());
-          }
-        });
+        new PriorityQueue<>(
+            bitmaps.length,
+            new Comparator<RoaringBitmap>() {
+              @Override
+              public int compare(RoaringBitmap a, RoaringBitmap b) {
+                return (int) (a.getLongSizeInBytes() - b.getLongSizeInBytes());
+              }
+            });
     Collections.addAll(pq, bitmaps);
     while (pq.size() > 1) {
       RoaringBitmap x1 = pq.poll();
@@ -829,8 +837,5 @@ public final class FastAggregation {
   /**
    * Private constructor to prevent instantiation of utility class
    */
-  private FastAggregation() {
-
-  }
-
+  private FastAggregation() {}
 }

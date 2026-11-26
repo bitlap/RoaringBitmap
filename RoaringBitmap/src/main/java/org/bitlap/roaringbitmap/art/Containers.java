@@ -1,5 +1,10 @@
 package org.bitlap.roaringbitmap.art;
 
+import org.bitlap.roaringbitmap.ArrayContainer;
+import org.bitlap.roaringbitmap.BitmapContainer;
+import org.bitlap.roaringbitmap.Container;
+import org.bitlap.roaringbitmap.RunContainer;
+
 import java.io.DataInput;
 import java.io.DataOutput;
 import java.io.IOException;
@@ -7,11 +12,6 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import org.bitlap.roaringbitmap.ArrayContainer;
-import org.bitlap.roaringbitmap.BitmapContainer;
-import org.bitlap.roaringbitmap.Container;
-import org.bitlap.roaringbitmap.RoaringBitmap;
-import org.bitlap.roaringbitmap.RunContainer;
 
 /**
  * To support the largest 2^48 different keys,we almost need 2^18 Container arrays which holds 2^31
@@ -35,6 +35,25 @@ public class Containers {
    */
   public Containers() {
     reset();
+  }
+
+  @Override
+  public Containers clone() {
+    Containers containers = new Containers();
+    containers.containerArrays = new ArrayList<>(this.containerArrays.size());
+    for (Container[] array : this.containerArrays) {
+      Container[] values = Arrays.copyOf(array, array.length);
+      containers.containerArrays.add(values);
+      for (int i = 0; i < values.length; i++) {
+        if (values[i] != null) {
+          values[i] = values[i].clone();
+        }
+      }
+    }
+    containers.containerSize = this.containerSize;
+    containers.firstLevelIdx = this.firstLevelIdx;
+    containers.secondLevelIdx = this.secondLevelIdx;
+    return containers;
   }
 
   private void reset() {
@@ -62,7 +81,7 @@ public class Containers {
    * @return the corresponding Container
    */
   public Container getContainer(long idx) {
-    //split the idx into two part
+    // split the idx into two part
     int firstDimIdx = (int) (idx >>> 32);
     int secondDimIdx = (int) idx;
     Container[] containers = containerArrays.get(firstDimIdx);
@@ -130,6 +149,60 @@ public class Containers {
    */
   public long getContainerSize() {
     return containerSize;
+  }
+
+  /**
+   * Check that the containers correspond one to one to the given container indexes, as found in
+   * the leaves of a tree: each index refers to a container, no two indexes refer to the same one,
+   * and there is no other container. Also check that the next container to be added will not
+   * overwrite an existing one. It does not check the content of the containers.
+   *
+   * @param containerIdxs the container indexes
+   * @param count the number of container indexes
+   * @return true if the containers are consistent with the indexes
+   */
+  boolean validate(long[] containerIdxs, int count) {
+    if (containerSize != count || firstLevelIdx != containerArrays.size() - 1) {
+      return false;
+    }
+    boolean[][] referenced = new boolean[containerArrays.size()][];
+    for (int i = 0; i < referenced.length; i++) {
+      referenced[i] = new boolean[containerArrays.get(i).length];
+    }
+    for (int i = 0; i < count; i++) {
+      int firstDimIdx = (int) (containerIdxs[i] >>> 32);
+      int secondDimIdx = (int) containerIdxs[i];
+      if (firstDimIdx < 0
+          || firstDimIdx >= referenced.length
+          || secondDimIdx < 0
+          || secondDimIdx >= referenced[firstDimIdx].length
+          || referenced[firstDimIdx][secondDimIdx]
+          || containerArrays.get(firstDimIdx)[secondDimIdx] == null) {
+        return false;
+      }
+      referenced[firstDimIdx][secondDimIdx] = true;
+    }
+    for (int i = 0; i < referenced.length; i++) {
+      Container[] containers = containerArrays.get(i);
+      for (int j = 0; j < containers.length; j++) {
+        if (containers[j] != null && !referenced[i][j]) {
+          return false;
+        }
+      }
+    }
+    if (firstLevelIdx >= 0) {
+      // addContainer writes after secondLevelIdx in the last array
+      Container[] last = containerArrays.get(firstLevelIdx);
+      if (secondLevelIdx < 0 || secondLevelIdx >= last.length) {
+        return false;
+      }
+      for (int j = secondLevelIdx + 1; j < last.length; j++) {
+        if (last[j] != null) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   List<Container[]> getContainerArrays() {
@@ -214,7 +287,7 @@ public class Containers {
       Container[] containers = containerArrays.get(i);
       int secondLevelSize = containers.length;
       dataOutput.writeByte(NOT_TRIMMED_MARK);
-      //TODO:serialize the trimmed related data
+      // TODO:serialize the trimmed related data
       dataOutput.writeInt(Integer.reverseBytes(secondLevelSize));
       for (int j = 0; j < containers.length; j++) {
         Container container = containers[j];
@@ -247,7 +320,7 @@ public class Containers {
       Container[] containers = containerArrays.get(i);
       int secondLevelSize = containers.length;
       byteBuffer.put(NOT_TRIMMED_MARK);
-      //TODO:serialize the trimmed related data
+      // TODO:serialize the trimmed related data
       byteBuffer.putInt(secondLevelSize);
       for (int j = 0; j < containers.length; j++) {
         Container container = containers[j];
@@ -277,7 +350,7 @@ public class Containers {
     int firstLevelSize = Integer.reverseBytes(dataInput.readInt());
     ArrayList<Container[]> containersArray = new ArrayList<>(firstLevelSize);
     for (int i = 0; i < firstLevelSize; i++) {
-      //TODO:deserialize the trimmed related data
+      // TODO:deserialize the trimmed related data
       byte trimTag = dataInput.readByte();
       int secondLevelSize = Integer.reverseBytes(dataInput.readInt());
       Container[] containers = new Container[secondLevelSize];
@@ -312,7 +385,7 @@ public class Containers {
     int firstLevelSize = byteBuffer.getInt();
     ArrayList<Container[]> containersArray = new ArrayList<>(firstLevelSize);
     for (int i = 0; i < firstLevelSize; i++) {
-      //TODO:deserialize the trimmed related data
+      // TODO:deserialize the trimmed related data
       byte trimTag = byteBuffer.get();
       int secondLevelSize = byteBuffer.getInt();
       Container[] containers = new Container[secondLevelSize];

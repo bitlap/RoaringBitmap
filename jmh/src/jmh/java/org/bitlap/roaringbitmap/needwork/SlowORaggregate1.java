@@ -1,8 +1,7 @@
 package org.bitlap.roaringbitmap.needwork;
 
-
-import java.util.ArrayList;
-import java.util.concurrent.TimeUnit;
+import org.bitlap.roaringbitmap.RoaringBitmap;
+import org.bitlap.roaringbitmap.ZipRealDataRetriever;
 
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
@@ -12,8 +11,9 @@ import org.openjdk.jmh.annotations.Param;
 import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
-import org.bitlap.roaringbitmap.RoaringBitmap;
-import org.bitlap.roaringbitmap.ZipRealDataRetriever;
+
+import java.util.ArrayList;
+import java.util.concurrent.TimeUnit;
 
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MICROSECONDS)
@@ -25,14 +25,12 @@ public class SlowORaggregate1 {
     return answer;
   }
 
-
-
   @State(Scope.Benchmark)
   public static class BenchmarkState {
-    @Param({// putting the data sets in alpha. order
-        "wikileaks-noquotes",})
+    @Param({ // putting the data sets in alpha. order
+      "wikileaks-noquotes",
+    })
     String dataset;
-
 
     ArrayList<RoaringBitmap> rc = new ArrayList<RoaringBitmap>();
 
@@ -51,6 +49,5 @@ public class SlowORaggregate1 {
       }
       System.out.println("loaded " + rc.size() + " bitmaps");
     }
-
   }
 }

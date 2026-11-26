@@ -10,7 +10,7 @@ import org.bitlap.roaringbitmap.PeekableIntIterator;
 /**
  * Fast iterator minimizing the stress on the garbage collector. You can create one reusable
  * instance of this class and then {@link #wrap(ImmutableRoaringBitmap)}
- * 
+ *
  * For better performance, consider the {@link ImmutableRoaringBitmap#forEach} method.
  *
  * @author Borislav Ivanov
@@ -28,7 +28,6 @@ public class BufferIntIteratorFlyweight implements PeekableIntIterator {
 
   private MappeableRunContainerCharIterator runIter = new MappeableRunContainerCharIterator();
 
-
   private int pos;
 
   private ImmutableRoaringBitmap roaringBitmap = null;
@@ -37,13 +36,11 @@ public class BufferIntIteratorFlyweight implements PeekableIntIterator {
    * Creates an instance that is not ready for iteration. You must first call
    * {@link #wrap(ImmutableRoaringBitmap)}.
    */
-  public BufferIntIteratorFlyweight() {
-
-  }
+  public BufferIntIteratorFlyweight() {}
 
   /**
    * Creates an instance that is ready for iteration.
-   * 
+   *
    * @param r bitmap to be iterated over
    */
   public BufferIntIteratorFlyweight(ImmutableRoaringBitmap r) {
@@ -54,12 +51,17 @@ public class BufferIntIteratorFlyweight implements PeekableIntIterator {
   public PeekableIntIterator clone() {
     try {
       BufferIntIteratorFlyweight x = (BufferIntIteratorFlyweight) super.clone();
-      if(this.iter != null) {
+      // nextContainer() re-wraps the cached cursors in place, so the clone needs its own:
+      // sharing them lets whichever iterator crosses a container first clobber the other.
+      x.arrIter = new MappeableArrayContainerCharIterator();
+      x.bitmapIter = new MappeableBitmapContainerCharIterator();
+      x.runIter = new MappeableRunContainerCharIterator();
+      if (this.iter != null) {
         x.iter = this.iter.clone();
       }
       return x;
     } catch (CloneNotSupportedException e) {
-      return null;// will not happen
+      return null; // will not happen
     }
   }
 
@@ -100,7 +102,7 @@ public class BufferIntIteratorFlyweight implements PeekableIntIterator {
 
   /**
    * Prepares a bitmap for iteration
-   * 
+   *
    * @param r bitmap to be iterated over
    */
   public void wrap(ImmutableRoaringBitmap r) {
@@ -129,6 +131,4 @@ public class BufferIntIteratorFlyweight implements PeekableIntIterator {
   public int peekNext() {
     return (iter.peekNext()) | hs;
   }
-
-
 }

@@ -1,13 +1,13 @@
 package org.bitlap.roaringbitmap;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.bitlap.roaringbitmap.SeededTestData.TestDataSet.testCase;
+
 import com.google.common.primitives.Ints;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
-
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.bitlap.roaringbitmap.SeededTestData.TestDataSet.testCase;
 
 public class CloneBatchIteratorTest {
 
@@ -31,8 +31,8 @@ public class CloneBatchIteratorTest {
 
   @Test
   public void testIndependenceOfClones2() {
-    int[] c1 = new int[]{1, 10, 20};
-    int[] c2 = new int[]{65560, 70000};
+    int[] c1 = new int[] {1, 10, 20};
+    int[] c2 = new int[] {65560, 70000};
     RoaringBitmap bitmap = new RoaringBitmap();
     for (int x : Ints.concat(c1, c2)) {
       bitmap.add(x);
@@ -41,7 +41,7 @@ public class CloneBatchIteratorTest {
     BatchIterator it1 = bitmap.getBatchIterator();
     BatchIterator it2 = it1.clone();
 
-    int[] buffer = new int[8];
+    int[] buffer = new int[3];
 
     assertEquals(3, it2.nextBatch(buffer));
     assertArrayEquals(c1, Arrays.copyOfRange(buffer, 0, 3));
